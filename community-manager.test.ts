@@ -126,3 +126,27 @@ test('a flyer without a fresh photograph remains queued; a prior illustration ne
  assert.equal(h.publishes(),1);
  assert.equal(h.row.last_error,null);
 });
+
+test('reels do not reuse MP4s from the sketch era and can publish a ready photographic reel',async()=>{
+ const previous=process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS;
+ process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS='true';
+ try{
+  const h=harness();
+  h.row.payload=makeContent(catalog.courses[0],catalog,rdDay(new Date()),'short',0);
+  h.row.content_hash=contentHash(h.row.payload);
+  h.row.slot='v6:test:short:0:facebook:autorender-20261029:editorial-v8';
+  const ready=`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(h.row.payload)}.mp4`;
+  h.row.media_url=ready.replace('/v2','/b1');
+  await h.create().tick();
+  assert.equal(h.publishes(),0);
+  assert.equal(h.row.state,'queued');
+  assert.equal(h.row.last_error,'CM_PHOTO_PENDING');
+  h.row.media_url=ready;
+  await h.create().tick();
+  assert.equal(h.publishes(),1);
+  assert.equal(h.row.last_error,null);
+ }finally{
+  if(previous===undefined)delete process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS;
+  else process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS=previous;
+ }
+});
