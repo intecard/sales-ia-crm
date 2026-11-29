@@ -55,7 +55,8 @@ export function NativeFlyerPanel(){
     <li>Instala Python 3.10 o superior si el equipo aún no lo tiene.</li>
     <li>Descarga el generador y abre PowerShell en la carpeta de la descarga.</li>
     <li>Ejecuta <code>py -3 .\inteca_fotos.py --install --pair</code>. La primera instalación descarga el modelo (unos 7 GB).</li>
-    <li>Pega el código de enlace y deja la ventana abierta para preparar los próximos flyers.</li>
+    <li>Para instalar el motor y conservar las fotos en D:, añade <code>{'--data-dir "D:\\INTECA_Fotos"'}</code> a ese comando y también al volver a iniciar el generador.</li>
+    <li>Pega el código de enlace y deja la ventana abierta para preparar próximas publicaciones.</li>
    </ol>
   </details>
   {notice&&<p role="status" className="text-cyan-200">{notice}</p>}
