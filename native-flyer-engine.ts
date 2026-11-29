@@ -1,4 +1,4 @@
-import {brandedMediaKey, brandedMediaMatches} from './community-publication-assets.ts';
+import {brandedMediaKey, brandedMediaMatches, publicationVideo} from './community-publication-assets.ts';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { flyerPhotoPrompt, photoFingerprint } from './community-flyer-photography.ts';
@@ -44,11 +44,13 @@ export class NativeFlyerEngine {
  }
  async claim(token:string){
   const tokenHash=hash(token);
-  const result:Claim=await this.store.request('rpc/crm_claim_native_flyer','POST',{p_hash:tokenHash});
+  const result:Claim=await this.store.request('rpc/crm_claim_native_course_photo','POST',{
+    p_hash:tokenHash,p_include_video:this.env.CM_AUTOPUBLISH_RENDERED_VIDEOS==='true',
+  });
   if(!result.authorized)throw Error('NATIVE_FLYER_AUTH');
   if(!result.payload||!result.assetKey||!result.lease)return null;
   const p=result.payload;
-  if(!await this.currentCatalog(p,result.studio)||!p.flyerOffer){
+  if(!await this.currentCatalog(p,result.studio)||(!publicationVideo(p)&&!p.flyerOffer)){
     await this.finish(token,{asset:result.assetKey,lease:result.lease},null,'CATALOG_CHANGED');
     return null;
   }
@@ -58,7 +60,7 @@ export class NativeFlyerEngine {
  }
  private async currentCatalog(p:CommunityPayload,studio=false){
   const catalog=await this.catalog.get();
-  return (p.kind==='flyer'||(studio&&p.kind==='story'))&&p.creative?.version==='v8'&&!!catalog&&catalog.hash===p.catalogHash
+  return (p.kind==='flyer'||publicationVideo(p)||(studio&&p.kind==='story'))&&p.creative?.version==='v8'&&!!catalog&&catalog.hash===p.catalogHash
     &&catalog.courses.some(c=>c.title===p.courseTitle);
  }
  async finish(token:string,data:Lease,media:string|null,error:string|null){
@@ -83,8 +85,12 @@ export class NativeFlyerEngine {
     const [row]=studio?[]:await this.store.request(`crm_community_jobs?organization_id=eq.org_inteca_main&payload->>assetKey=eq.${data.asset}&state=eq.queued&scheduled_at=gt.${date}&select=payload,content_hash&limit=1`);
     const p=(job.studio_payload||row?.payload) as CommunityPayload|undefined;
     if(!p||p.assetKey!==data.asset||(!studio&&contentHash(p)!==row.content_hash)||!await this.currentCatalog(p,studio))throw Error('NATIVE_FLYER_STALE');
-    const key=studio?data.asset:brandedMediaKey(p,'local:'+data.lease);
+    const video=publicationVideo(p);
+    // Private photo keys remain hexadecimal for the sharing table's media_key check.
+    // The final, separately stored video uses the v2 branded MP4 name.
+    const key=studio?data.asset:video?'e2'+hash('video-photo:'+data.asset+':'+data.lease).slice(0,30):brandedMediaKey(p,'local:'+data.lease);
     if(studio)await this.storeStudioPhoto(p,photo);
+    else if(video)await this.putPrivatePhoto('video-frames/'+key,photo);
     else await storeCommunityAsset(key,await renderINTECAFlyer(p,process.cwd(),photo),false,this.env,this.fetcher);
     if(!await this.finish(token,data,key,null))throw Error('NATIVE_FLYER_EXPIRED');
     return {state:'ready'};
@@ -133,7 +139,7 @@ export class NativeFlyerEngine {
    (row.state==='failed')||(row.attempts>=2&&Date.parse(row.expires_at)<Date.now()));
   return {asset,state:restart?'queued':stopped?'failed':row.state};
  }
- private studioObject(asset:string){
+ private privatePhotoObject(asset:string){
   const base=new URL(this.env.SUPABASE_URL||'');
   if(base.protocol!=='https:'||!this.env.SUPABASE_SERVICE_ROLE_KEY)throw Error('NATIVE_FLYER_UNAVAILABLE');
   return {base:base.origin,file:`crm-studio-flyers/${asset}.jpg`,headers:{
@@ -141,26 +147,46 @@ export class NativeFlyerEngine {
   }};
  }
  private async storeStudioPhoto(p:CommunityPayload,photo:Buffer){
-  const {base,file,headers}=this.studioObject(p.assetKey);
+  await this.putPrivatePhoto(p.assetKey,await renderEditorialImage(p,0,photo));
+ }
+ private async putPrivatePhoto(asset:string,bytes:Buffer){
+  const {base,file,headers}=this.privatePhotoObject(asset);
   const response=await this.fetcher(`${base}/storage/v1/object/${file}`,{
    method:'POST',redirect:'error',signal:AbortSignal.timeout(20_000),
    headers:{...headers,'Content-Type':'image/jpeg','x-upsert':'false'},
-   body:new Uint8Array(await renderEditorialImage(p,0,photo)),
+   body:new Uint8Array(bytes),
   });
   if(!response.ok)throw Error('NATIVE_FLYER_UNAVAILABLE');
  }
  async studioImage(asset:string){
   if((await this.studioStatus(asset)).state!=='ready')throw Error('NATIVE_FLYER_NOT_FOUND');
-  const {base,file,headers}=this.studioObject(asset);
+  return this.readPrivatePhoto(asset);
+ }
+ private async readPrivatePhoto(asset:string){
+  const {base,file,headers}=this.privatePhotoObject(asset);
   const response=await this.fetcher(`${base}/storage/v1/object/authenticated/${file}`,{headers,redirect:'error',signal:AbortSignal.timeout(15_000)});
   if(!response.ok||!response.headers.get('Content-Type')?.startsWith('image/jpeg'))throw Error('NATIVE_FLYER_NOT_FOUND');
   return Buffer.from(await response.arrayBuffer());
  }
+ async videoPhotoKey(p:CommunityPayload,scheduledAt:string){
+  if(!publicationVideo(p)||!assetId.test(p.assetKey))return null;
+  const key=await this.readyPhotoKey(p,scheduledAt,90);
+  return key?.startsWith('e2')?key:null;
+ }
+ async readVideoPhoto(key:string){
+  if(!/^e2[a-f0-9]{30}$/.test(key))throw Error('CM_VIDEO_PHOTO_INVALID');
+  return this.readPrivatePhoto('video-frames/'+key);
+ }
+ private async readyPhotoKey(p:CommunityPayload,scheduledAt:string,minutes:number){
+  const cutoff=encodeURIComponent(new Date(Date.parse(scheduledAt)+minutes*60_000).toISOString());
+  const rows=await this.store.request(`crm_flyer_engine_jobs?asset_key=eq.${p.assetKey}&state=eq.ready&studio_payload=is.null&completed_at=lt.${cutoff}&select=media_key`);
+  const key=rows[0]?.media_key;
+  return typeof key==='string'&&assetId.test(key)?key:null;
+ }
  async media(p:CommunityPayload,scheduledAt:string){
   if(p.kind!=='flyer'||!assetId.test(p.assetKey))return null;
-  const rows=await this.store.request(`crm_flyer_engine_jobs?asset_key=eq.${p.assetKey}&state=eq.ready&studio_payload=is.null&completed_at=lt.${encodeURIComponent(new Date(Date.parse(scheduledAt)+120*60_000).toISOString())}&select=media_key`);
-  const key=rows[0]?.media_key;
-  const url=typeof key==='string'&&assetId.test(key)?communityAssetUrl(key,false,this.env):null;
+  const key=await this.readyPhotoKey(p,scheduledAt,120);
+  const url=key?communityAssetUrl(key,false,this.env):null;
   return brandedMediaMatches(p,url)?url:null;
  }
 }

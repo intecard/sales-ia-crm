@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import {renderEditorialImage} from './community-editorial-renderer.ts';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,10 +14,20 @@ export async function renderCommunityImage(p:CommunityPayload,slide=0,assetRoot=
  if(p.kind==='flyer')return renderINTECAFlyer(p,assetRoot);
  return renderEditorialImage(p,slide);
 }
-export async function renderCommunityVideo(p:CommunityPayload) {
+export async function renderCommunityVideo(p:CommunityPayload,photo:Buffer) {
+  if(!photo?.length)throw Error('CM_PHOTO_PENDING');
+  // A real scene is mandatory. Reframe it gently across the opening, lesson
+  // and call to action while keeping course, logo and offer readable.
+  const meta=await sharp(photo,{limitInputPixels:4_000_000}).metadata();
+  if(meta.format!=='jpeg'||(meta.width??0)<640||(meta.height??0)<360)throw Error('CM_VIDEO_PHOTO_INVALID');
+  const image=await sharp(photo).resize(960,520,{fit:'cover'}).jpeg({quality:90}).toBuffer();
   const dir=await mkdtemp(path.join(tmpdir(),'crm-lisa-'));
   try {
-    for(let i=0;i<3;i++)await writeFile(path.join(dir,`${i}.jpg`),await renderCommunityImage(p,i));
+    const crops=[{left:0,top:0,width:960,height:520},{left:18,top:15,width:880,height:475},{left:54,top:24,width:880,height:475}];
+    for(let i=0;i<crops.length;i++){
+      const shot=await sharp(image).extract(crops[i]).jpeg({quality:92}).toBuffer();
+      await writeFile(path.join(dir,`${i}.jpg`),await renderEditorialImage(p,i,shot));
+    }
     const output=path.join(dir,'short.mp4');
     await exec(ffmpeg.path,['-y','-framerate','1/8','-i',path.join(dir,'%d.jpg'),'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100','-t','24','-c:v','libx264','-preset','veryfast','-threads','1','-r','30','-pix_fmt','yuv420p','-c:a','aac','-max_muxing_queue_size','4096','-shortest','-movflags','+faststart',output],{timeout:120000,maxBuffer:1024*1024});
     return await readFile(output);

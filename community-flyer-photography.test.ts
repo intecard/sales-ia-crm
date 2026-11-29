@@ -1,9 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { contentHash, planMonth } from './community-plan.ts';
+import { contentHash, makeContent, planMonth } from './community-plan.ts';
 import {NativeFlyerEngine,workerCredential} from './native-flyer-engine.ts';
 import { flyerPhotoPrompt, photoFingerprint } from './community-flyer-photography.ts';
+import {renderCommunityVideo} from './community-media.ts';
+import {flyerOffer} from './community-flyer-offer.ts';
 import { renderINTECAFlyer } from './community-flyer-renderer.ts';
 import type {Catalog,CatalogCourse} from './whatsapp-catalog.ts';
 
@@ -69,7 +71,7 @@ test('local worker assembles one ready photo for both channels, with no image AP
  const deadline=new Date('2099-01-01T00:00:00Z').toISOString();
  let phase='unique',uploads=0,mediaKey='';
  const store={request:async(route:string,_method?:string,body?:unknown)=>{
-  if(route.endsWith('crm_claim_native_flyer')) return {authorized:true,payload:p,assetKey:asset,lease,attempt:1,expiresAt:deadline};
+  if(route.endsWith('crm_claim_native_course_photo')) return {authorized:true,payload:p,assetKey:asset,lease,attempt:1,expiresAt:deadline};
   if(route.startsWith('crm_flyer_engine_settings?')) return [{id:'inteca'}];
   if(route.includes('state=eq.rendering')) return [{expires_at:deadline}];
   if(route.endsWith('crm_lock_native_flyer_upload')){
@@ -165,4 +167,45 @@ test('every course family has its own photoreal workplace and a different retry 
   assert.match(first,setting);assert.match(second,setting);
   assert.notEqual(first,second);
  }
+});
+
+test('a reel accepts a distinct course background into private storage and refuses to render without it',async()=>{
+ const course=catalog.courses.find(x=>x.title==='Auxiliar de Enfermería')!;
+ const p=makeContent(course,catalog,'2026-01-01','short',0);
+ assert.equal(p.editorialSlot,undefined);
+ let saved:string|null=null;
+ let uploaded:Buffer|null=null;
+ const deadline=new Date('2099-01-01T00:00:00Z').toISOString(), lease='0ab03c8e-3ee0-4a0b-8a95-2ad83e132fcd',token='t'.repeat(43);
+ const store={request:async(route:string,_method?:string,body?:any)=>{
+  if(route.endsWith('crm_claim_native_course_photo')){
+   assert.equal(body.p_include_video,true);
+   return {authorized:true,payload:p,assetKey:p.assetKey,lease,attempt:1,expiresAt:deadline};
+  }
+  if(route.startsWith('crm_flyer_engine_settings?'))return [{id:'inteca'}];
+  if(route.includes('state=eq.rendering'))return [{expires_at:deadline}];
+  if(route.endsWith('crm_lock_native_flyer_upload'))return 'locked';
+  if(route.startsWith('crm_community_jobs?'))return [{payload:p,content_hash:contentHash(p)}];
+  if(route.endsWith('crm_finish_native_flyer')){saved=body.p_media;return true;}
+  if(route.includes('state=eq.ready'))return saved?[{media_key:saved}]:[];
+  throw Error(route);
+ }};
+ const fetcher:typeof fetch=async(url,init)=>{
+  assert.match(String(url),/\/storage\/v1\/object\/(?:authenticated\/)?crm-studio-flyers\/video-frames\/e2[a-f0-9]{30}\.jpg$/);
+  if(init?.method==='POST'){uploaded=Buffer.from(init.body as Uint8Array);return Response.json({ok:true});}
+  assert.ok(uploaded);return new Response(new Uint8Array(uploaded),{headers:{'Content-Type':'image/jpeg'}});
+ };
+ const engine=new NativeFlyerEngine(store,{get:async()=>catalog},{...env,CM_AUTOPUBLISH_RENDERED_VIDEOS:'true'},fetcher);
+ assert.match((await engine.claim(token))?.prompt||'',/nursing simulation classroom/);
+ const slot=new Date().toISOString();
+ assert.equal(await engine.videoPhotoKey(p,slot),null);
+ assert.deepEqual(await engine.upload(token,{asset:p.assetKey,lease},image),{state:'ready'});
+ const key=await engine.videoPhotoKey(p,slot);
+ assert.ok(key);
+ const photo=await engine.readVideoPhoto(key);
+ assert.deepEqual(photo,uploaded);
+ const projection={...p,flyerOffer:flyerOffer(course,'2026-01-01')};
+ await assert.rejects(renderCommunityVideo(projection,Buffer.alloc(0)),/CM_PHOTO_PENDING/);
+ const mp4=await renderCommunityVideo(projection,photo);
+ assert.equal(mp4.subarray(4,8).toString(),'ftyp');
+ assert.ok(mp4.length>20_000);
 });

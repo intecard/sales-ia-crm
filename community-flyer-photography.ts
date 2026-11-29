@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { courseFamily, type CourseFamily } from './community-course-topics.ts';
+import { publicationVideo } from './community-publication-assets.ts';
 import type { CommunityPayload } from './community-plan.ts';
 
 const workplaces: Record<CourseFamily, string> = {
@@ -43,13 +44,13 @@ const views = ['clean neutral tones', 'muted teal and natural wood', 'warm clay 
 export function flyerPhotoPrompt(p: CommunityPayload, options: {studio?:boolean;attempt?:number}={}) {
   const date = p.editorialDate || '';
   const day = Date.parse(date + 'T00:00:00Z') / 86_400_000 - Date.UTC(2026,0,1)/86_400_000;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(day) || !p.creative || !p.editorialSlot)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(day) || !p.creative || (!p.editorialSlot&&!publicationVideo(p)))
     throw Error('CM_FLYER_PHOTO_INVALID_PAYLOAD');
   const hashByte=createHash('sha256').update(p.assetKey).digest()[0];
   // The on-demand studio favors people at work rather than the calendar's quiet interiors.
   const studioScenes=[scenes[0],scenes[2],scenes[4],scenes[6]];
   const offset = day + (p.editorialSlot === 'afternoon' ? 3 : 0)+(options.attempt===2?1:0);
-  const scene = options.studio?studioScenes[(hashByte+(options.attempt??1))%studioScenes.length]:scenes[((offset % scenes.length) + scenes.length) % scenes.length];
+  const scene = (options.studio||publicationVideo(p))?studioScenes[(hashByte+(options.attempt??1))%studioScenes.length]:scenes[((offset % scenes.length) + scenes.length) % scenes.length];
   const palette = views[hashByte % views.length];
   const family=courseFamily(p.courseTitle);
   const context=courseDetails[family][(hashByte+(options.attempt??1))%courseDetails[family].length];
