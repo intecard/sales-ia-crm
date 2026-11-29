@@ -16,6 +16,14 @@ Desde **Community Manager → Generador local de fotos**, el administrador enlaz
 5. Cuando lo solicite la ventana, pega el código privado. No lo compartas por chat o correo. Deja la ventana abierta y evita la suspensión del equipo.
 6. En el panel verifica **Equipo conectado**, y luego **Foto lista**. Después de reiniciar el equipo basta con `py -3 .\inteca_fotos.py`; el código se guarda en la carpeta privada del usuario.
 
+Para instalar el modelo y conservar las fotos en el disco D:, guarda el generador en `D:\INTECA_Fotos` y ejecuta:
+
+```powershell
+py -3 "D:\INTECA_Fotos\inteca_fotos.py" --data-dir "D:\INTECA_Fotos" --install --pair
+```
+
+Con el paquete de Windows, **Instalar-INTECA-Fotos.cmd** crea la carpeta y ejecuta ese paso. Los siguientes días, abre **Iniciar-INTECA-Fotos.cmd** dentro de la carpeta instalada o ejecuta el mismo comando sin `--install --pair`. Las fotos aceptadas por el CRM se guardan en `D:\INTECA_Fotos\Fotos`. Son las escenas originales; el CRM compone el flyer o arma el video. El código privado de enlace sigue guardándose en el perfil de Windows.
+
 Para generar una muestra sin conectar al CRM usa `py -3 .\inteca_fotos.py --preview muestra.png` después de instalar. En Linux y macOS, instala el binario compatible de [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases) y descarga el [modelo SDXL en formato safetensors](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0). Ejecuta `python3 inteca_fotos.py --bin /ruta/sd-cli --model /ruta/sd_xl_base_1.0.safetensors --pair`. Consulta las licencias de [SDXL](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md) y del motor antes de redistribuir el modelo o los binarios.
 
 ## Operación

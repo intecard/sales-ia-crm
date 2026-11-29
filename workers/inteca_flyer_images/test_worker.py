@@ -1,4 +1,5 @@
 import datetime as dt
+import tempfile
 import time
 from pathlib import Path
 import unittest
@@ -20,10 +21,27 @@ class LocalWorkerTest(unittest.TestCase):
             self.assertGreater(deadline, time.time())
             output.write_bytes(worker.PNG + b"test image")
 
-        with patch.object(worker, "generate", side_effect=fixture), patch.object(worker, "api") as api:
-            worker.handle(JOB, "secret", Path("sd-cli"), Path("sdxl"), 2)
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(worker, "generate", side_effect=fixture), patch.object(worker, "api") as api:
+            photos = Path(tmp) / "Fotos"
+            photos.mkdir()
+            worker.handle(JOB, "secret", Path("sd-cli"), Path("sdxl"), 2, photos)
             api.assert_called_once_with("secret", "/upload", worker.PNG + b"test image", {
                 "Content-Type": "image/png", "X-INTECA-Asset": JOB["asset"], "X-INTECA-Lease": JOB["lease"]})
+            [saved] = photos.iterdir()
+            self.assertTrue(saved.name.endswith(JOB["asset"] + ".png"))
+            self.assertEqual(saved.read_bytes(), worker.PNG + b"test image")
+
+    def test_rejected_upload_does_not_archive_a_photo(self):
+        def fixture(_bin, _model, _prompt, _people, _seed, output, _threads, _deadline):
+            output.write_bytes(worker.PNG + b"test image")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(worker, "generate", side_effect=fixture), patch.object(worker, "api", side_effect=OSError):
+            photos = Path(tmp)
+            with self.assertRaises(OSError):
+                worker.handle(JOB, "secret", Path("sd-cli"), Path("sdxl"), 2, photos)
+            self.assertEqual(list(photos.iterdir()), [])
 
     def test_timeout_reports_failure_and_does_not_upload(self):
         timeout = worker.subprocess.TimeoutExpired("sd-cli", 1)

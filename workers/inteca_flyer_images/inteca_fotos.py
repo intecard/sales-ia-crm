@@ -78,14 +78,14 @@ def download(url, path, sha):
     part.replace(path)
 
 
-def install_windows():
+def install_windows(data_dir):
     if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise ValueError("El instalador automático es para Windows 64 bits x86. En otro sistema usa --bin y --model.")
-    ROOT.mkdir(parents=True, exist_ok=True)
-    engine = ROOT / "runtime"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    engine = data_dir / "runtime"
     binary = next(engine.rglob("sd-cli.exe"), None)
     if binary is None:
-        archive = ROOT / "motor.zip"
+        archive = data_dir / "motor.zip"
         download(RUNTIME_URL, archive, RUNTIME_HASH)
         # This package is verified against the upstream release SHA-256 prior to extraction.
         with zipfile.ZipFile(archive) as artifact:
@@ -97,10 +97,10 @@ def install_windows():
         if binary is None:
             raise ValueError("No se encontró sd-cli.exe en el paquete.")
         archive.unlink()
-    model = ROOT / CHECKPOINT
+    model = data_dir / CHECKPOINT
     partial = model.with_suffix(model.suffix + ".download")
     existing = partial.stat().st_size if partial.exists() else 0
-    if not model.exists() and shutil.disk_usage(ROOT).free + existing < 8 * 1024**3:
+    if not model.exists() and shutil.disk_usage(data_dir).free + existing < 8 * 1024**3:
         raise ValueError("Se requieren 8 GB libres para descargar el modelo.")
     download(MODEL_URL, model, MODEL_HASH)
     return binary, model
@@ -156,13 +156,13 @@ def generate(binary, model, prompt, people, seed, output, threads, deadline):
             raise ValueError("El motor no creó un PNG válido.")
 
 
-def handle(job, token, binary, model, threads):
+def handle(job, token, binary, model, threads, photos=None):
     asset, lease, prompt = job["asset"], job["lease"], job["prompt"]
     if not re.fullmatch(r"[0-9a-f]{32}", asset) or str(uuid.UUID(lease)) != lease or not 1 <= len(prompt) <= 1800:
         raise ValueError("El CRM devolvió una tarea inválida.")
     deadline = dt.datetime.fromisoformat(job["expiresAt"].replace("Z", "+00:00")).timestamp()
     error = None
-    with tempfile.TemporaryDirectory(prefix="inteca-foto-") as folder:
+    with tempfile.TemporaryDirectory(prefix="inteca-foto-", dir=photos) as folder:
         output = Path(folder) / "escena.png"
         try:
             generate(binary, model, prompt, job["people"], int(job["seed"]), output, threads, deadline)
@@ -178,30 +178,41 @@ def handle(job, token, binary, model, threads):
         else:
             api(token, "/upload", output.read_bytes(),
                 {"Content-Type": "image/png", "X-INTECA-Asset": asset, "X-INTECA-Lease": lease})
-            print("Foto recibida y flyer listo en el CRM.", flush=True)
+            if photos is not None:
+                destination = photos / f"{dt.date.today():%Y-%m-%d}-{asset}.png"
+                output.replace(destination)
+                print(f"Foto recibida por el CRM y guardada en: {destination}", flush=True)
+            else:
+                print("Foto recibida por el CRM.", flush=True)
 
 
 def main():
     cli = argparse.ArgumentParser(description="Genera fotografías de INTECA sin servicios de imagen de pago.")
     cli.add_argument("--install", action="store_true", help="Instalar modelo y motor fijados para Windows x64.")
     cli.add_argument("--pair", action="store_true", help="Guardar un nuevo código del CRM.")
+    cli.add_argument("--data-dir", type=Path, help="Carpeta para el modelo, el motor y las fotos que acepte el CRM.")
     cli.add_argument("--bin", type=Path, help="Usar una compilación local de sd-cli (Linux/macOS/Windows).")
     cli.add_argument("--model", type=Path, help="Ruta local al modelo SDXL en formato safetensors.")
     cli.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     cli.add_argument("--preview", type=Path, help="Generar una muestra local sin conectar al CRM.")
     args = cli.parse_args()
+    data_dir = args.data_dir.resolve() if args.data_dir else ROOT
     if args.install:
-        install_windows()
-    binary = args.bin or next((ROOT / "runtime").rglob("sd-cli.exe"), None)
-    model = args.model or ROOT / CHECKPOINT
+        install_windows(data_dir)
+    binary = args.bin or next((data_dir / "runtime").rglob("sd-cli.exe"), None)
+    model = args.model or data_dir / CHECKPOINT
     if not binary or not binary.is_file() or not model.is_file():
         cli.error("Primero usa --install en Windows, o indica --bin y --model.")
     binary, model = binary.resolve(), model.resolve()
+    photos = data_dir / "Fotos" if args.data_dir else None
+    if photos is not None:
+        photos.mkdir(parents=True, exist_ok=True)
     if args.preview:
+        output = args.preview if photos is None or args.preview.is_absolute() else photos / args.preview
         generate(binary, model, "Photorealistic architectural photograph of an empty Dominican office "
                  "with rows of call center headsets and daylight, no people", False, 4242,
-                 args.preview, args.threads, time.time()+1800)
-        print(f"Muestra generada: {args.preview}")
+                 output, args.threads, time.time()+1800)
+        print(f"Muestra generada: {output}")
         return
     token = save_token() if args.pair else load_token() or save_token()
     print("Motor local listo. Déjalo abierto; el CRM programa las publicaciones.", flush=True)
@@ -209,7 +220,7 @@ def main():
         try:
             job = api(token, "/claim").get("job")
             if job:
-                handle(job, token, binary, model, args.threads)
+                handle(job, token, binary, model, args.threads, photos)
                 continue
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
