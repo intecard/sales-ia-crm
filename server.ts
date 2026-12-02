@@ -6,6 +6,7 @@ import { TEAM_AGENTS } from './team/agents.ts';
 import { salesCoachingReply } from './sales-coaching.ts';
 import { SalesFollowupAgent } from './sales-followup';
 import { rememberSalesPreferences, internationalCatalog, internationalPriceReply, salesFollowUpConsentReply, offerEnrollmentNextStep, usesInternationalUsd, USD_OFFER } from './sales-policy';
+import { TAM_COMMERCIAL_GUIDE, tamEnrollmentGuide, tamPromotion } from './tam-commercial.ts';
 import { createServer } from 'node:http';
 import { VoiceSalesAgent } from './voice/agent';
 import { VoiceProvider } from './voice/provider';
@@ -409,6 +410,7 @@ ${catalog ? catalogPrompt(catalog) : 'CATÁLOGO OFICIAL NO DISPONIBLE: no cotice
 OFERTA INTERNACIONAL AUTORIZADA: ${USD_OFFER}
 RESULTADOS COMERCIALES OBSERVADOS: ${salesFollowup.learning()}
 Usa los resultados para mejorar preguntas y orientación. Nunca cambies precios, cuentas, permisos o validación de pago por optimizar cierres.
+${TAM_COMMERCIAL_GUIDE}
 
 REGLAS ESTRICTAS DE CONVERSACION Y SEGURIDAD:
 1. IDENTIDAD: Conserva el nombre, la función y el canal del agente asignado. En conversaciones internas responde directamente a la tarea del equipo; no saludes como representante de WhatsApp ni preguntes qué curso desea el empleado. En conversaciones con interesados, saluda solo al inicio y conserva el contexto.
@@ -483,6 +485,8 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
   if (coaching) return coaching;
   const factualAnswer = catalogReply(catalog, conversation, userMessage);
   if (factualAnswer) return offerEnrollmentNextStep(factualAnswer, conversation, userMessage, salesState);
+  const closingStep = tamEnrollmentGuide(catalog, conversation, userMessage, salesState);
+  if (closingStep) return closingStep;
   const fallback = salesState?.stage === 'won' ? { reply: 'Tu pago de inscripción está validado. Para otra consulta sobre tu matrícula puedes escribir a intecaedu@gmail.com.', awaiting: '' as AwaitingField } : salesState?.stage === 'payment_review' ? { reply: 'La revisión de tu pago está pendiente. No necesitas repetir la transferencia.', awaiting: '' as AwaitingField } : catalogFallback(conversation, userMessage, catalog);
   if (!catalog) return /^(hola|buenas|gracias)[!.\s]*$/i.test(userMessage) ? fallback : unavailableCatalog();
   if (!process.env.GEMINI_API_KEY) return fallback;
@@ -496,7 +500,7 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
       history: conversation.turns,
     });
     const response = await generateGeminiContentWithFallback(contents, {
-      systemInstruction: `${catalogPrompt(catalog)}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nINSTRUCCIONES DE PAGO AUTORIZADAS:\n${instructions}\nSi el interesado pospone su decisión, pregunta si autoriza que le escribamos después. No des por aceptado el seguimiento por silencio.`,
+      systemInstruction: `${catalogPrompt(catalog)}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\n${TAM_COMMERCIAL_GUIDE}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nINSTRUCCIONES DE PAGO AUTORIZADAS:\n${instructions}\nSi el interesado pospone su decisión, pregunta si autoriza que le escribamos después. No des por aceptado el seguimiento por silencio.`,
       temperature: 0.2,
       maxOutputTokens: 4096,
       responseMimeType: 'application/json',
@@ -1842,7 +1846,10 @@ app.get('/api/sales', async (req, res) => {
   } catch (error) { return salesError(res, error); }
 });
 app.get('/api/sales/automation', async (_req, res) => {
-  try { return res.json(await salesFollowup.snapshot()); } catch (error) { return salesError(res, error); }
+  try {
+    const [snapshot, catalog] = await Promise.all([salesFollowup.snapshot(), whatsAppCatalog.get()]);
+    return res.json({ ...snapshot, tamPromotion: tamPromotion(catalog) });
+  } catch (error) { return salesError(res, error); }
 });
 app.post('/api/sales/automation/settings', async (req, res) => {
   const parsed = z.object({ enabled: z.boolean(), followup_template: z.string().regex(/^[a-z0-9_]*$/).max(100), owner_template: z.string().regex(/^[a-z0-9_]*$/).max(100), template_language: z.string().regex(/^[a-z]{2}(?:_[A-Z]{2})?$/) }).safeParse(req.body);
