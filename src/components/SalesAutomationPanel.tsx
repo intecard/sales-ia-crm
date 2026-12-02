@@ -32,7 +32,12 @@ type Snapshot = {
     replies_30d: number;
     payments_30d: number;
     old_without_consent: number;
+    tam_contacts_today?: number;
+    tam_paid_today?: number;
+    tam_payment_pending?: number;
+    tam_payment_review?: number;
   } | null;
+  tamPromotion?: { text: string; url: string } | null;
 };
 const states: Record<string, string> = {
   pending: 'Pendiente',
@@ -155,6 +160,15 @@ export function SalesAutomationPanel() {
               <p className="text-slate-300">Si 1 de cada 10 contactos pagara, la meta de {data.settings.daily_goal} pagos diarios requeriría {data.settings.daily_goal * 10} contactos al día. Es un escenario, no una tasa medida.</p>
             </div>
           ) : <p className="text-sm text-slate-300">Por ahora no se pudo consultar el volumen de contactos.</p>}
+          <details className="rounded-lg border border-cyan-700 p-3 text-sm" open>
+            <summary className="cursor-pointer font-semibold">Prioridad comercial · Autorizaciones Médicas (Técnico)</summary>
+            {data.pipeline && typeof data.pipeline.tam_paid_today === 'number' && <p className="mt-2">Hoy: {data.pipeline.tam_contacts_today} contactos, <strong>{data.pipeline.tam_paid_today} pagos validados</strong> · objetivo 5–10. Cartera: {data.pipeline.tam_payment_pending} pagos pendientes y {data.pipeline.tam_payment_review} en revisión.</p>}
+            {data.tamPromotion && <>
+              <p className="mt-2">Texto listo para compartir, con inversión del catálogo. El enlace abre WhatsApp con una solicitud de inscripción al técnico.</p>
+              <textarea aria-label="Promoción de Autorizaciones Médicas" readOnly value={data.tamPromotion.text} className="mt-2 w-full rounded-md bg-slate-950 p-2 text-sm" rows={5} />
+              <a href={data.tamPromotion.url} target="_blank" rel="noreferrer" className="block mt-1 underline text-cyan-200">Abrir enlace de inscripción por WhatsApp</a>
+            </>}
+          </details>
           <p className="text-sm">
             Avisos al dueño: +{data.settings.owner_phone}. Documento de pagos:{' '}
             {data.settings.payment_instructions ? 'cargado' : 'pendiente'}. Exterior en USD: US$60
