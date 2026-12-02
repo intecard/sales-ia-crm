@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newConversation } from './whatsapp-conversation.ts';
+import { newConversation, rememberReply, rememberUser } from './whatsapp-conversation.ts';
 import {
   rememberSalesPreferences,
   internationalCatalog,
   internationalPriceReply,
   usesInternationalUsd,
+  offerEnrollmentNextStep,
+  salesFollowUpConsentReply,
   USD_OFFER,
 } from './sales-policy.ts';
 import {
@@ -81,6 +83,43 @@ test('contact consent is explicit and refusal wins', () => {
   assert.equal(c.facts.followUpConsent, 'yes');
   rememberSalesPreferences(c, 'No quiero más mensajes');
   assert.equal(c.facts.followUpConsent, 'no');
+});
+test('a deferred prospect must explicitly authorize the reminder after a delivered question', () => {
+  const c = newConversation();
+  rememberSalesPreferences(c, 'Sí');
+  assert.equal(c.facts.followUpConsent, undefined);
+  const question = salesFollowUpConsentReply(c, 'Pagaré mañana', sale());
+  assert.match(question!.reply, /¿Autorizas/);
+  rememberReply(c, question!.reply, question!.awaiting);
+  rememberSalesPreferences(c, 'Sí puedo revisar el precio');
+  assert.equal(c.facts.followUpConsent, undefined);
+  rememberSalesPreferences(c, 'Sí, por favor.');
+  assert.equal(c.facts.followUpConsent, 'yes');
+  assert.match(salesFollowUpConsentReply(c, 'Sí, por favor.', sale())!.reply, /autorizar/);
+  const afterWindow = sale({ profile: { ...sale().profile, ...c.facts }, last_inbound_at: new Date(now - 25 * 3600000).toISOString() });
+  assert.equal(followupEligibility(afterWindow, now), 'template');
+  rememberSalesPreferences(c, 'No, gracias.');
+  assert.equal(c.facts.followUpConsent, 'no');
+  assert.equal(followupEligibility({ ...afterWindow, profile: { ...afterWindow.profile, ...c.facts } }, now), 'CONTACT_PAUSED');
+});
+test('no consent solicitation during payment review, human handoff or a factual question', () => {
+  const c = newConversation();
+  for (const state of [sale({ stage: 'payment_review' }), sale({ stage: 'won' }), sale({ control: 'human' }), sale({ control: 'opted_out' })]) {
+    assert.equal(salesFollowUpConsentReply(c, 'Te aviso', state), null);
+  }
+  assert.equal(salesFollowUpConsentReply(c, 'Te aviso, ¿cuál es el precio?', sale()), null);
+});
+test('a price inquiry does not masquerade as enrollment and gets a clear next step once', () => {
+  const c = newConversation();
+  rememberUser(c, '¿Cuánto cuesta la inscripción?', '1');
+  assert.equal(c.facts.wantsEnrollment, undefined);
+  const factual = { reply: 'Inversión: Inscripción RD$2,500.', awaiting: '' as const };
+  const next = offerEnrollmentNextStep(factual, c, c.turns[0].text, sale({ stage: 'interested' }));
+  assert.match(next.reply, /Quiero inscribirme/);
+  rememberReply(c, next.reply, next.awaiting);
+  assert.equal(offerEnrollmentNextStep(factual, c, '¿Cuánto cuesta?', sale({ stage: 'interested' })), factual);
+  rememberUser(c, 'Quiero inscribirme', '2');
+  assert.equal(c.facts.wantsEnrollment, true);
 });
 test('follow-up pricing is international and never calls a receipt paid', () => {
   const msg = followupText(

@@ -5,7 +5,7 @@ import { AGENT_PLAYBOOKS } from './team/playbooks.ts';
 import { TEAM_AGENTS } from './team/agents.ts';
 import { salesCoachingReply } from './sales-coaching.ts';
 import { SalesFollowupAgent } from './sales-followup';
-import { rememberSalesPreferences, internationalCatalog, internationalPriceReply, usesInternationalUsd, USD_OFFER } from './sales-policy';
+import { rememberSalesPreferences, internationalCatalog, internationalPriceReply, salesFollowUpConsentReply, offerEnrollmentNextStep, usesInternationalUsd, USD_OFFER } from './sales-policy';
 import { createServer } from 'node:http';
 import { VoiceSalesAgent } from './voice/agent';
 import { VoiceProvider } from './voice/provider';
@@ -467,6 +467,8 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
   if (salesState?.stage === 'won' && isPaymentQuestion(userMessage)) return { reply: 'Tu pago de inscripción ya está validado. El grupo y el acceso al campus están pendientes de confirmación. Si deseas pagar otro concepto, indícalo para que INTECA lo revise.', awaiting: '' as AwaitingField };
   if (salesState?.stage === 'payment_review' && isPaymentQuestion(userMessage)) return { reply: 'Tu aviso de pago está pendiente de revisión. No hace falta repetir la transferencia mientras INTECA verifica el comprobante.', awaiting: '' as AwaitingField };
   if (pricingAnswer && !usesInternationalUsd(conversation)) return pricingAnswer;
+  const consentAnswer = salesFollowUpConsentReply(conversation, userMessage, salesState);
+  if (consentAnswer) return consentAnswer;
   
   const originalCatalog = await whatsAppCatalog.get();
   const catalog = originalCatalog ? internationalCatalog(originalCatalog, conversation) : null;
@@ -480,7 +482,7 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
   const coaching = salesCoachingReply(catalog, conversation, userMessage, salesState);
   if (coaching) return coaching;
   const factualAnswer = catalogReply(catalog, conversation, userMessage);
-  if (factualAnswer) return factualAnswer;
+  if (factualAnswer) return offerEnrollmentNextStep(factualAnswer, conversation, userMessage, salesState);
   const fallback = salesState?.stage === 'won' ? { reply: 'Tu pago de inscripción está validado. Para otra consulta sobre tu matrícula puedes escribir a intecaedu@gmail.com.', awaiting: '' as AwaitingField } : salesState?.stage === 'payment_review' ? { reply: 'La revisión de tu pago está pendiente. No necesitas repetir la transferencia.', awaiting: '' as AwaitingField } : catalogFallback(conversation, userMessage, catalog);
   if (!catalog) return /^(hola|buenas|gracias)[!.\s]*$/i.test(userMessage) ? fallback : unavailableCatalog();
   if (!process.env.GEMINI_API_KEY) return fallback;

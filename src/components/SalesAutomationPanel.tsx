@@ -25,6 +25,14 @@ type Snapshot = {
     last_error: string | null;
     created_at: string;
   }>;
+  pipeline?: {
+    contacts_today: number;
+    contacts_7d: number;
+    contacts_30d: number;
+    replies_30d: number;
+    payments_30d: number;
+    old_without_consent: number;
+  } | null;
 };
 const states: Record<string, string> = {
   pending: 'Pendiente',
@@ -138,6 +146,15 @@ export function SalesAutomationPanel() {
             Meta diaria: {data.settings.daily_goal} ventas con pago validado. Los comprobantes
             pendientes no cuentan como ventas.
           </p>
+          {data.pipeline ? (
+            <div className="rounded-lg border border-slate-600 p-3 space-y-2 text-sm">
+              <p className="font-semibold">Entrada real del embudo · WhatsApp</p>
+              <p>Contactos distintos que escribieron: {data.pipeline.contacts_today} hoy, {data.pipeline.contacts_7d} en 7 días y {data.pipeline.contacts_30d} en 30 días.</p>
+              <p>En 30 días: {data.pipeline.replies_30d} respuestas registradas y {data.pipeline.payments_30d} pagos validados.</p>
+              <p>Casos vencidos fuera de la ventana sin permiso de seguimiento: {data.pipeline.old_without_consent}.</p>
+              <p className="text-slate-300">Si 1 de cada 10 contactos pagara, la meta de {data.settings.daily_goal} pagos diarios requeriría {data.settings.daily_goal * 10} contactos al día. Es un escenario, no una tasa medida.</p>
+            </div>
+          ) : <p className="text-sm text-slate-300">Por ahora no se pudo consultar el volumen de contactos.</p>}
           <p className="text-sm">
             Avisos al dueño: +{data.settings.owner_phone}. Documento de pagos:{' '}
             {data.settings.payment_instructions ? 'cargado' : 'pendiente'}. Exterior en USD: US$60
