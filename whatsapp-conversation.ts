@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export type AwaitingField = '' | 'course' | 'fullName' | 'schedule' | 'email' | 'payment';
+export type AwaitingField = '' | 'course' | 'fullName' | 'schedule' | 'email' | 'payment' | 'followUpConsent';
 export interface Conversation {
   facts: { residesAbroad?: boolean; paymentCurrency?: 'DOP' | 'USD'; followUpConsent?: 'yes' | 'no'; callbackConsent?: 'yes' | 'no'; callbackRequestedAt?: string; fullName?: string; course?: string; lastDiscussedCourse?: string; schedule?: string; email?: string; wantsEnrollment?: boolean; paymentRequested?: boolean };
   turns: Array<{ role: 'user' | 'assistant'; text: string; id?: string }>;
@@ -28,7 +28,9 @@ export function rememberUser(conversation: Conversation, text: string, id: strin
   const mentionedCourse = courses.find(([pattern]) => pattern.test(lower));
   // A question about another course is not an instruction to replace the selected course.
   if (useLegacyCourseRecognition && mentionedCourse && (!facts.course || conversation.awaiting === 'course' || /(?:quiero|prefiero|inscrib|cambi|interesa)/.test(lower))) facts.course = mentionedCourse[1];
-  if (/inscri|matricul/.test(lower) && !/no (?:quiero|deseo)/.test(lower)) facts.wantsEnrollment = true;
+  const directEnrollment = /^(?:inscripcion|matricula|inscribirme|matricularme)[.!\s]*$/.test(lower.trim());
+  if (directEnrollment || (/\b(?:como me (?:inscribo|matriculo)|(?:quiero|quisiera|deseo|voy a|puedo|necesito)\b.{0,20}(?:inscribirme|matricularme|inscripcion|matricula)|(?:inscribanme|matriculenme))\b/.test(lower)
+      && !/\b(?:no|todavia no|aun no)\b.{0,20}(?:quiero|deseo|puedo|me voy a|voy a)/.test(lower))) facts.wantsEnrollment = true;
   if (isPaymentQuestion(text) || (conversation.awaiting === 'payment' && /^(sí|si|claro|por favor)[.!\s]*$/i.test(text))) facts.paymentRequested = true;
   const days = [...lower.matchAll(/\b(sabados?|domingos?|lunes|martes|miercoles|jueves|viernes)\b/g)].map(match => match[1].replace(/^(sabado|domingo)s$/, '$1'));
   const period = lower.match(/\b(tarde|noche|manana)\b/)?.[1];

@@ -158,17 +158,19 @@ export class SalesFollowupAgent {
     );
   }
   async snapshot() {
-    const [settings, metrics, jobs] = await Promise.all([
+    const [settings, metrics, jobs, pipeline] = await Promise.all([
       this.settings(),
       this.store.request('rpc/crm_sales_followup_metrics', 'POST', {}),
       this.store.request(
         'crm_sales_outbox?select=id,kind,state,strategy,last_error,created_at,sent_at&order=created_at.desc&limit=50',
       ),
+      this.store.request('rpc/crm_sales_pipeline_diagnostics', 'POST', {}).catch(() => null),
     ]);
     return {
       settings: { ...settings, payment_document: undefined },
       metrics,
       jobs,
+      pipeline,
       status: this.status(),
     };
   }

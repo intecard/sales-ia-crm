@@ -1,4 +1,5 @@
-import type { Conversation } from './whatsapp-conversation.ts';
+import type { AwaitingField, Conversation } from './whatsapp-conversation.ts';
+import type { SalesOpportunity } from './sales-agent.ts';
 
 export const USD_OFFER =
   'Para residentes fuera de República Dominicana que pagan en dólares: inscripción US$60 y 5 pagos de US$30. Total del plan: US$210. Las comisiones y la conversión bancaria se confirman antes de transferir.';
@@ -43,6 +44,63 @@ export function rememberSalesPreferences(conversation: Conversation, text: strin
     )
   )
     facts.followUpConsent = 'yes';
+  else {
+    const decision = followUpConsentDecision(conversation, text);
+    if (decision) facts.followUpConsent = decision;
+  }
+}
+
+function followUpConsentDecision(conversation: Conversation, text: string) {
+  if (conversation.awaiting !== 'followUpConsent') return null;
+  const value = normalize(text).trim();
+  if (/^(?:si(?:,? (?:gracias|por favor|autorizo|esta bien))?|claro(?: que si)?|de acuerdo|esta bien)[.!]*$/.test(value))
+    return 'yes';
+  if (/^(?:no(?:,? gracias|,? por ahora)?|prefiero que no|mejor no)[.!]*$/.test(value))
+    return 'no';
+  return null;
+}
+
+export function salesFollowUpConsentReply(
+  conversation: Conversation,
+  text: string,
+  state?: Pick<SalesOpportunity, 'stage' | 'control'>,
+) {
+  if (!state || state.control !== 'auto' || ['won', 'payment_review'].includes(state.stage)) return null;
+  const decision = followUpConsentDecision(conversation, text);
+  if (decision) return {
+    reply: decision === 'yes'
+      ? 'Gracias por autorizar el seguimiento de INTECA por WhatsApp. Si cambias de opinión, puedes responder BAJA.'
+      : 'Entendido. No te enviaremos recordatorios. Puedes escribirnos cuando quieras retomar la inscripción.',
+    awaiting: '' as const,
+  };
+  if (conversation.facts.followUpConsent || conversation.awaiting === 'followUpConsent' || /[?¿]/.test(text)) return null;
+  const value = normalize(text);
+  if (/\bno (?:voy a esperar|te aviso|les aviso|lo voy a pensar)\b/.test(value)) return null;
+  const postpones = /\b(?:te aviso|les aviso|yo les escribo|yo te escribo|cuando cobre|voy a esperar|lo dejo para despues|lo hare mas adelante)\b/.test(value)
+    || ((state.stage === 'payment_pending' || conversation.facts.wantsEnrollment)
+      && /\b(?:lo (?:voy a )?pensar(?:e)?|lo pienso|pagare (?:manana|luego|despues|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)))\b/.test(value));
+  if (!postpones || (state.stage === 'new' && !conversation.facts.course && !conversation.facts.wantsEnrollment)) return null;
+  return {
+    reply: 'Claro, puedes retomarlo cuando puedas. ¿Autorizas que INTECA te envíe recordatorios por este WhatsApp sobre este curso? Responde Sí o No.',
+    awaiting: 'followUpConsent' as const,
+  };
+}
+
+const enrollPhrase = 'Si deseas iniciar la inscripción, escribe «Quiero inscribirme».';
+export function offerEnrollmentNextStep(
+  answer: { reply: string; awaiting: AwaitingField },
+  conversation: Conversation,
+  text: string,
+  state?: Pick<SalesOpportunity, 'stage' | 'control'>,
+) {
+  if (
+    !state || state.control !== 'auto' || !['new', 'interested'].includes(state.stage)
+    || answer.awaiting || !/\bInversión:/i.test(answer.reply)
+    || conversation.facts.wantsEnrollment || conversation.facts.followUpConsent === 'no'
+    || /\b(?:no (?:me interesa|quiero inscribirme|deseo inscribirme)|solo (?:consulto|informacion|quiero saber))\b/.test(normalize(text))
+    || conversation.turns.some((turn) => turn.role === 'assistant' && turn.text.includes(enrollPhrase))
+  ) return answer;
+  return { ...answer, reply: answer.reply + '\n\n' + enrollPhrase };
 }
 
 export const usesInternationalUsd = (conversation: Conversation) =>
