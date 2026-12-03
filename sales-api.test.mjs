@@ -18,12 +18,20 @@ test('sales endpoints enforce administrator session and explicit bank review; pa
     http.Server.prototype.listen = function(...args) {
       this.once('listening', () => console.log('TEST_PORT ' + this.address().port)); return listen.apply(this, args);
     };
-    let enabled=true; const memory=new Map(); const sales=new Map();
+    let enabled=true; let diagnosticsReads=0; const memory=new Map(); const sales=new Map();
     global.fetch=async(url, options={})=>{
       const resource=String(url), body=options.body ? JSON.parse(options.body) : {};
       if(resource.startsWith('https://graph.facebook.com/')) { console.log('TEST_SEND '+body.text.body); return new Response('{}'); }
       if(!resource.startsWith('https://test.supabase.test/')) throw new Error('Unexpected outbound network');
-      if(resource.includes('crm_sales_automation_settings')) return new Response(JSON.stringify([{owner_phone:'18097065502',enabled:true}]));
+      if(resource.includes('crm_sales_automation_settings')) return new Response(JSON.stringify([{owner_phone:'18097065502',enabled:true,daily_goal:10}]));
+      if(resource.includes('rpc/crm_sales_followup_metrics')) return new Response(JSON.stringify({paid_today:1,payment_pending:2,payment_review:1,strategies:[]}));
+      if(resource.includes('crm_sales_outbox')) return new Response('[]');
+      if(resource.includes('rpc/crm_sales_pipeline_diagnostics')) {
+        if(++diagnosticsReads===3) return new Response('{}',{status:503});
+        const pipeline={contacts_today:3,contacts_7d:8,contacts_30d:16,tam_paid_today:1,tam_payment_pending:2,tam_payment_review:1};
+        if(diagnosticsReads===2) Object.assign(pipeline,{verified_bank_payments_7d:4,paid_without_campus_access:1,paid_with_campus_access_7d:3});
+        return new Response(JSON.stringify(pipeline));
+      }
       if(resource.includes('crm_sales_settings')) { if(options.method==='PATCH') enabled=body.enabled; return new Response(JSON.stringify([{enabled}])); }
       if(resource.includes('crm_whatsapp_memory')) {
         if(options.method==='POST') { const row=Array.isArray(body)?body[0]:body; memory.set(row.conversation_key,row); return new Response('[]'); }
@@ -103,6 +111,21 @@ test('sales endpoints enforce administrator session and explicit bank review; pa
     assert.match(setCookie, /SameSite=Strict/);
     const cookie = login.headers.getSetCookie().find(value => value.startsWith('crm_sales_session=')).split(';')[0];
     assert.equal((await req('/api/sales', undefined, cookie)).status, 200);
+    const automation = async () => {
+      const res = await req('/api/sales/automation', undefined, cookie);
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const legacy = await automation();
+    assert.equal(legacy.settings.daily_goal, 10);
+    assert.equal(legacy.pipeline.tam_paid_today, 1);
+    assert.equal(legacy.pipeline.paid_without_campus_access, undefined);
+    const current = await automation();
+    assert.equal(current.metrics.payment_review, 1);
+    assert.equal(current.pipeline.verified_bank_payments_7d, 4);
+    assert.equal(current.pipeline.paid_without_campus_access, 1);
+    assert.equal(current.pipeline.paid_with_campus_access_7d, 3);
+    assert.equal((await automation()).pipeline, null);
     assert.equal((await req('/api/sales/settings', { enabled: false }, cookie, false)).status, 403);
     assert.equal((await req('/api/sales/settings', { enabled: false }, cookie)).status, 200);
     async function inbound(id, text) {
