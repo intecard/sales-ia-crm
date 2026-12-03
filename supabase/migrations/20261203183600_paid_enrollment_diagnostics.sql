@@ -13,7 +13,9 @@ returns jsonb language sql stable security invoker set search_path='' as $$
     from public.crm_sales_opportunities
     where lower(trim(coalesce(profile->>'course',''))) in (
       'técnico en oficial de autorizaciones médicas',
-      'técnico u oficial de autorizaciones médicas'
+      'técnico u oficial de autorizaciones médicas',
+      'técnico/oficial de autorizaciones médicas',
+      'técnico en autorizaciones médicas'
     )
   )
   select jsonb_build_object(

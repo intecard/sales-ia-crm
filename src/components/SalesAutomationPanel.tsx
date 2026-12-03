@@ -175,9 +175,9 @@ export function SalesAutomationPanel() {
             <summary className="cursor-pointer font-semibold">Prioridad comercial · Autorizaciones Médicas (Técnico)</summary>
             {data.pipeline && typeof data.pipeline.tam_paid_today === 'number' && <p className="mt-2">Hoy: {data.pipeline.tam_contacts_today} contactos, <strong>{data.pipeline.tam_paid_today} pagos validados</strong> · meta general: {data.settings.daily_goal}. Cartera: {data.pipeline.tam_payment_pending} pagos pendientes y {data.pipeline.tam_payment_review} en revisión.</p>}
             {data.tamPromotion && <>
-              <p className="mt-2">Texto listo para compartir, con inversión del catálogo. El enlace abre WhatsApp con una solicitud de inscripción al técnico.</p>
+              <p className="mt-2">Texto listo para compartir, con inversión del catálogo. El enlace abre WhatsApp para consultar próximas fechas y turnos.</p>
               <textarea aria-label="Promoción de Autorizaciones Médicas" readOnly value={data.tamPromotion.text} className="mt-2 w-full rounded-md bg-slate-950 p-2 text-sm" rows={5} />
-              <a href={data.tamPromotion.url} target="_blank" rel="noreferrer" className="block mt-1 underline text-cyan-200">Abrir enlace de inscripción por WhatsApp</a>
+              <a href={data.tamPromotion.url} target="_blank" rel="noreferrer" className="block mt-1 underline text-cyan-200">Consultar fechas y turnos por WhatsApp</a>
             </>}
           </details>
           <p className="text-sm">

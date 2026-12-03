@@ -143,20 +143,22 @@ export function catalogReply(catalog: Catalog | null, conversation: Conversation
   const candidates = mentioned.length ? mentioned : selected;
   const overview = isOverviewRequest(lower);
   const asksSchedule = /horario|turno|\bhora\b|que dias|a que hora|cuando (?:son|se dan|dan) las clases/.test(lower);
+  const asksStartDate = /(?:proxim[oa]s? fechas?|cuando (?:empieza|inicia|comienza)|fecha de (?:inicio|apertura))/.test(lower);
   const asksPrice = /precio|costo|cuanto (?:cuesta|vale|sale|pago|pagaria|pagare|es|se paga)|^cuanto[?.!\s]*$|mensualidad|inversion|valor|cuota|cuesta/.test(lower);
   const asksDuration = /duracion|dura|meses|tiempo/.test(lower);
   const asksModality = /modalidad|virtual|presencial|en linea/.test(lower);
   const asksDetails = /aprend|ensen|contenido|temario|materias|temas|beneficio|ventaja|sirve|trabaj|laboral|empleo|competencias|capaz|describe|descripcion/.test(lower);
-  const asksFact = overview || asksSchedule || asksPrice || asksDuration || asksModality || asksDetails;
+  const asksFact = overview || asksSchedule || asksStartDate || asksPrice || asksDuration || asksModality || asksDetails;
   if (candidates.length > 1 && (mentioned.length || asksFact)) return { reply: `¿A cuál programa te refieres: ${candidates.map(course => course.title).join(' o ')}?`, awaiting: 'course' };
   const course = candidates[0];
   if (!course) return asksFact ? { reply: '¿Sobre cuál curso deseas consultar ese detalle?', awaiting: 'course' } : null;
-  if (overview && (/(?:todo|toda|complet|detallad)/.test(lower) || !(asksSchedule || asksPrice || asksDuration || asksModality || asksDetails))) return completeCourseReply(catalog, course, conversation);
+  if (overview && (/(?:todo|toda|complet|detallad)/.test(lower) || !(asksSchedule || asksStartDate || asksPrice || asksDuration || asksModality || asksDetails))) return completeCourseReply(catalog, course, conversation);
   const parts: string[] = [];
   if (asksDuration) parts.push(`Duración: ${course.duration}.`);
   if (asksPrice) parts.push(`Inversión: ${course.investment}`);
   if (asksModality) parts.push(`Modalidad: ${course.modality || 'pendiente de confirmación.'}`);
-  if (asksSchedule) parts.push(scheduleText(catalog, course, `${text} ${conversation.facts.schedule || ''}`));
+  if (asksStartDate) parts.push('INTECA debe confirmar la próxima fecha de inicio y el cupo del grupo. ¿Qué día y turno te convienen?');
+  else if (asksSchedule) parts.push(scheduleText(catalog, course, `${text} ${conversation.facts.schedule || ''}`));
   if (asksDetails) {
     if (/aprend|ensen|contenido|temario|materias|temas/.test(lower)) parts.push(course.text.match(/Lo que aprenderá el estudiante:\n([\s\S]*?)(?=\nCompetencias)/)?.[0] || 'El temario no está confirmado en el catálogo.');
     for (const [pattern, label] of [[/beneficio|ventaja|sirve/, 'Beneficios formativos'], [/trabaj|laboral|empleo/, 'Oportunidades laborales'], [/competencias|capaz/, 'Competencias al concluir'], [/describe|descripcion/, 'Descripción']] as const) {
