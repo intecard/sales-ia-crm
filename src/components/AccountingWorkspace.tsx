@@ -3,6 +3,8 @@ import {draftKinds,operationTemplate} from '../../accounting/operation-templates
 import { subscribeSnapshot, fetchSnapshot } from '../lib/snapshot-subscription';
 import { useCallback, useEffect, useState } from 'react';
 import { TaxFormsWorkspace } from './TaxFormsWorkspace';
+import { EducationTaxWorkspace } from './EducationTaxWorkspace';
+import { INTECA_ORGANIZATION } from '../../fiscal/education-billing';
 type Line={account:string;debit:string;credit:string};
 const FORMS=['606','607','608','609','623','987','612','613','615','616','629','IT-1','IR-17','IR-3','IR-2','IR-1','ACT','IR-18'];
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santo_Domingo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -29,6 +31,7 @@ export function AccountingWorkspace({organization}:{organization:{id:string;name
   <p className="text-sm text-slate-300">Libro diario de doble partida en DOP. Cada asiento confirmado queda conservado; las correcciones se hacen mediante reversión. Los estados dependen de los saldos iniciales y de todas las operaciones registradas.</p>
   {error&&<p role="alert" className="bg-rose-950 p-3 rounded-lg">{error}</p>}{message&&<p role="status" className="bg-emerald-950 p-3 rounded-lg">{message}</p>}
   {review&&<div className="bg-slate-950 rounded-lg p-4"><h3 className="font-bold">Revisión del agente · {review.period}</h3><p>Fuente: libro contable persistente. Resultado del período: RD$ {review.report.profit}</p><ul className="list-disc pl-5">{review.alerts.map((v:string,i:number)=><li key={i}>{v}</li>)}</ul><ol className="list-decimal pl-5">{review.nextSteps.map((v:string,i:number)=><li key={i}>{v}</li>)}</ol></div>}
+  {organization.id===INTECA_ORGANIZATION&&<EducationTaxWorkspace key={organization.id+period} base={base} period={period}/>}
   {data&&<>
    <div className="grid md:grid-cols-4 gap-3">{[['Ingresos del período',data.periodReport.income],['Gastos y costos',data.periodReport.expenses],['Resultado del período',data.periodReport.profit],['Caja y bancos acumulados',data.cumulativeReport.cash],['Por cobrar',data.cumulativeReport.receivables],['Por pagar',data.cumulativeReport.payables],['Activos acumulados',data.cumulativeReport.assets],['Pasivos acumulados',data.cumulativeReport.liabilities]].map(([k,v])=><div key={k} className="bg-slate-950 rounded-lg p-3"><p className="text-xs text-slate-400">{k}</p><strong>RD$ {v}</strong></div>)}</div>
    <details open><summary className="font-bold cursor-pointer">Registrar operación contable</summary><div className="space-y-3 mt-3">

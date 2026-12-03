@@ -1,5 +1,6 @@
 import { SALES_RULES } from '../sales-agent.ts';
 import { USD_OFFER } from '../sales-policy.ts';
+import { TAM_BILLING, tamPlanTotal } from '../fiscal/education-billing.ts';
 
 export const AGENT_PLAYBOOKS: Record<
   string,
@@ -120,6 +121,14 @@ export const AGENT_PLAYBOOKS: Record<
   },
 };
 
+const intecaEducationAccounting = [
+  'GUÍA FISCAL DE INTECA SRL (República Dominicana, revisión 2026-12-03).',
+  `La inscripción y las mensualidades del servicio educativo técnico van como exentas de ITBIS, indicador 4 del e-CF (no gravado al 0 %). Para ${TAM_BILLING.course} en DOP: inscripción RD$${TAM_BILLING.enrollment}, ${TAM_BILLING.installments} mensualidades de RD$${TAM_BILLING.monthly}, total de referencia RD$${tamPlanTotal}. No cobrar el plan además de las cuotas. Certificados o materiales cobrados aparte: pedir criterio fiscal; no clasificarlos por analogía.`,
+  'La exención del curso no exime a la SRL de ISR o activos. Confirmar actividad, fecha de inicio, régimen, cierre, obligaciones y vencimientos del RNC en la Oficina Virtual, aunque no existan ventas.',
+  'En Contabilidad Autónoma → Formularios fiscales de INTECA, prepara IT-1 (ventas por tratamiento), IR-17 (terceros según fecha y concepto), IR-3 (nómina), IR-2 y ACT (cierre ordinario) y anticipos 2027 según clasificación confirmada. Para cifras usa los formularios y las bases verificadas; no estimes retenciones ni cuotas fuera de su alcance. Contrasta TSS e INFOTEP si corresponden y revisa colegiaturas anticipadas que cruzan ejercicios. Los formatos 606/607 y demás papeles existentes conservan su proceso.',
+  'En Pasarelas y Facturación → Facturación educativa, prepara la línea que corresponda. Los borradores no acreditan pago, emisión fiscal ni presentación. No asumas certificación DGII ni declares sin constancia.',
+].join('\n');
+
 export function agentPlaybook(id: string, inteca = true) {
   const p = AGENT_PLAYBOOKS[id];
   if (!p) throw Error('AGENT_PLAYBOOK_MISSING');
@@ -133,5 +142,5 @@ export function agentPlaybook(id: string, inteca = true) {
     'agent_billing',
     'agent_conversion',
   ].includes(id);
-  return `OBJETIVO: ${p.objective}\nENTREGABLE: ${p.deliverable}\nMEDICIÓN: ${p.measure}\nCONTROL DE CALIDAD: Contesta primero la solicitud. Usa hechos de fuentes disponibles, distingue datos declarados de verificados y menciona solo bloqueos relevantes. Si falta un dato crítico pide uno, sin reiniciar el proceso. Ofrece una acción concreta realizable desde el módulo conectado; nunca declares una ejecución solo por haber redactado un plan. Respeta empresa, área y permisos. Usa los resultados de tareas que el equipo registró para revisar tu forma de trabajar: compara evidencia con meta, identifica lo que funcionó y propone un cambio medible. Si la muestra es insuficiente, plantea una prueba, sin afirmar aprendizaje confirmado. No modifiques tus permisos, políticas ni código.\n${commercial && inteca ? `${SALES_RULES}\n${USD_OFFER}\nLa meta es 5 ventas con pago validado por día; es una meta, no una garantía. Un pago en revisión no suma y no autoriza cobrar otra vez.` : ''}`;
+  return `OBJETIVO: ${p.objective}\nENTREGABLE: ${p.deliverable}\nMEDICIÓN: ${p.measure}\n${inteca && id === 'agent_accounting' ? intecaEducationAccounting + '\n' : ''}CONTROL DE CALIDAD: Contesta primero la solicitud. Usa hechos de fuentes disponibles, distingue datos declarados de verificados y menciona solo bloqueos relevantes. Si falta un dato crítico pide uno, sin reiniciar el proceso. Ofrece una acción concreta realizable desde el módulo conectado; nunca declares una ejecución solo por haber redactado un plan. Respeta empresa, área y permisos. Usa los resultados de tareas que el equipo registró para revisar tu forma de trabajar: compara evidencia con meta, identifica lo que funcionó y propone un cambio medible. Si la muestra es insuficiente, plantea una prueba, sin afirmar aprendizaje confirmado. No modifiques tus permisos, políticas ni código.\n${commercial && inteca ? `${SALES_RULES}\n${USD_OFFER}\nLa meta es 5 ventas con pago validado por día; es una meta, no una garantía. Un pago en revisión no suma y no autoriza cobrar otra vez.` : ''}`;
 }

@@ -59,6 +59,18 @@ test('compiled fiscal API authenticates owner, scopes company data, exports esca
     assert.equal(login.status, 200);
     const Cookie = login.headers.getSetCookie().find(value => value.startsWith('crm_sales_session=')).split(';')[0],
       headers = { Cookie, 'X-CRM-Action': 'fiscal' };
+    const taxPath = '/api/accounting/org_inteca_main/education-tax/preview';
+    const taxInput = {form: 'IR-17', paidOn: '2026-12-03', kind: 'independent_teacher', base: '1000', confirmed: true};
+    assert.equal((await post(taxPath, taxInput)).status, 401);
+    assert.equal((await post(taxPath, taxInput, {Cookie})).status, 403);
+    const accounting = {Cookie, 'X-CRM-Action': 'accounting'};
+    assert.equal((await post('/api/accounting/company_a/education-tax/preview', taxInput, accounting)).status, 404);
+    assert.equal((await post(taxPath, {...taxInput, paidOn: '2026-12-35'}, accounting)).status, 400);
+    const draftTax = await post(taxPath, taxInput, accounting);
+    assert.equal(draftTax.status, 200);
+    const tax = await draftTax.json();
+    assert.equal(tax.metrics[0].dop, '150.00');
+    assert.equal(tax.officialSubmission, false);
     const p = {
       legalName: 'Company <script>alert(1)</script>',
       taxId: '123456789',
