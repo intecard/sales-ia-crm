@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DOCUMENT_TYPES } from '../../fiscal/contracts';
+import { INTECA_ORGANIZATION, TAM_BILLING, tamPlanTotal, tamBillingChoices, tamBillingLine, EDUCATION_AUTHORITY } from '../../fiscal/education-billing';
 import type { FiscalCompany, FiscalDocumentInput } from '../../fiscal/engine';
 type CompanyRow = { organization_id: string; profile: FiscalCompany; profile_hash: string };
 type DocumentRow = {
@@ -220,6 +221,17 @@ export function FiscalWorkspace({ organization }: { organization: { id: string; 
     setPreview(null);
     setItems((old) => old.map((line, i) => (i === index ? { ...line, [field]: value } : line)));
   }
+  const canAddTam = Boolean(snapshot?.company && currency === TAM_BILLING.currency && ['31', '32'].includes(type) && items.length < 100);
+  function addTamLine(option: (typeof tamBillingChoices)[number][0]) {
+    if (!canAddTam) return;
+    setItems((current) => {
+      const line = tamBillingLine(option);
+      const empty = current.length === 1 && !current[0].description.trim() &&
+        current[0].quantity === '1' && current[0].unitPrice === '0' && current[0].discount === '0';
+      return empty ? [line] : [...current, line];
+    });
+    setPreview(null);
+  }
   const label = (name: string, node: React.ReactNode) => (
     <label key={name} className="block text-xs space-y-1">
       <span>{name}</span>
@@ -398,6 +410,20 @@ export function FiscalWorkspace({ organization }: { organization: { id: string; 
           Guardar perfil de esta empresa
         </button>
       </details>
+      {organization.id === INTECA_ORGANIZATION && (
+        <section className="rounded-xl border border-cyan-800 bg-slate-900 p-4 space-y-2">
+          <h3 className="font-bold text-cyan-200">Facturación educativa · {TAM_BILLING.course}</h3>
+          <p className="text-sm">Inscripción: RD$2,500 · {TAM_BILLING.installments} mensualidades de RD$2,000 · Plan completo: RD${Number(tamPlanTotal).toLocaleString('en-US')} · ITBIS: RD$0.</p>
+          <p className="text-xs text-slate-300">Añade solo el concepto y período que vas a documentar. La enseñanza figura como exenta (indicador {TAM_BILLING.indicator} del e-CF). Revisa por separado los certificados o materiales que se cobren aparte.</p>
+          <p className="text-xs text-slate-300">{!snapshot?.company
+            ? 'Guarda el perfil fiscal de INTECA para preparar el borrador. Confirma en la Oficina Virtual el RNC y la actividad registrada.'
+            : 'Plantilla para facturas 31 y 32 en DOP. Verifica si ya hay una factura para este concepto y período antes de guardar.'}</p>
+          <div className="flex flex-wrap gap-2">
+            {tamBillingChoices.map(([key, name]) => <button key={key} type="button" className={button} disabled={!canAddTam || busy} onClick={() => addTamLine(key)}>Añadir {name.toLowerCase()} exenta</button>)}
+            <a href={EDUCATION_AUTHORITY} target="_blank" rel="noreferrer" className="self-center text-xs text-cyan-300 underline">Base legal DGII</a>
+          </div>
+        </section>
+      )}
       {snapshot?.company && (
         <details open className="rounded-xl border border-slate-700 bg-slate-900 p-4">
           <summary className="font-bold cursor-pointer">
