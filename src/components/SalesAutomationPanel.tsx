@@ -32,6 +32,9 @@ type Snapshot = {
     replies_30d: number;
     payments_30d: number;
     old_without_consent: number;
+    verified_bank_payments_7d?: number;
+    paid_without_campus_access?: number;
+    paid_with_campus_access_7d?: number;
     tam_contacts_today?: number;
     tam_paid_today?: number;
     tam_payment_pending?: number;
@@ -136,7 +139,7 @@ export function SalesAutomationPanel() {
           </div>
           <div className="grid sm:grid-cols-4 gap-3">
             {[
-              ['Pagos validados hoy', `${data.metrics.paid_today} / ${data.settings.daily_goal}`],
+              ['Pagos bancarios validados hoy', `${data.metrics.paid_today} / ${data.settings.daily_goal}`],
               ['Pendientes de pago', data.metrics.payment_pending],
               ['Revisión bancaria', data.metrics.payment_review],
               ['Atención humana', data.metrics.human],
@@ -148,21 +151,29 @@ export function SalesAutomationPanel() {
             ))}
           </div>
           <p>
-            Meta diaria: {data.settings.daily_goal} ventas con pago validado. Los comprobantes
-            pendientes no cuentan como ventas.
+            Meta diaria: {data.settings.daily_goal} ventas con pago validado. Este indicador cuenta
+            pagos bancarios verificados en este CRM, uno por contacto; no cuenta capturas,
+            cotizaciones ni pagos en revisión. El acceso al campus y las mensualidades se controlan aparte.
           </p>
           {data.pipeline ? (
             <div className="rounded-lg border border-slate-600 p-3 space-y-2 text-sm">
               <p className="font-semibold">Entrada real del embudo · WhatsApp</p>
               <p>Contactos distintos que escribieron: {data.pipeline.contacts_today} hoy, {data.pipeline.contacts_7d} en 7 días y {data.pipeline.contacts_30d} en 30 días.</p>
               <p>En 30 días: {data.pipeline.replies_30d} respuestas registradas y {data.pipeline.payments_30d} pagos validados.</p>
+              {typeof data.pipeline.verified_bank_payments_7d === 'number' && (
+                <p>Últimos 7 días calendario, incluido hoy: {data.pipeline.verified_bank_payments_7d} pagos bancarios verificados. Promedio: {(data.pipeline.verified_bank_payments_7d / 7).toLocaleString('es-DO', { maximumFractionDigits: 1 })} al día.</p>
+              )}
+              {typeof data.pipeline.paid_without_campus_access === 'number' && (
+                <p>Pagos verificados sin acceso al campus: <strong>{data.pipeline.paid_without_campus_access}</strong> (todos los días).{typeof data.pipeline.paid_with_campus_access_7d === 'number' && ` De los pagos de los últimos 7 días, ${data.pipeline.paid_with_campus_access_7d} ya tienen acceso registrado; no implica que iniciaron sesión.`}</p>
+              )}
+              <p>Origen publicitario no atribuido en este panel: una conversación de WhatsApp no demuestra que vino de un anuncio.</p>
               <p>Casos vencidos fuera de la ventana sin permiso de seguimiento: {data.pipeline.old_without_consent}.</p>
               <p className="text-slate-300">Si 1 de cada 10 contactos pagara, la meta de {data.settings.daily_goal} pagos diarios requeriría {data.settings.daily_goal * 10} contactos al día. Es un escenario, no una tasa medida.</p>
             </div>
           ) : <p className="text-sm text-slate-300">Por ahora no se pudo consultar el volumen de contactos.</p>}
           <details className="rounded-lg border border-cyan-700 p-3 text-sm" open>
             <summary className="cursor-pointer font-semibold">Prioridad comercial · Autorizaciones Médicas (Técnico)</summary>
-            {data.pipeline && typeof data.pipeline.tam_paid_today === 'number' && <p className="mt-2">Hoy: {data.pipeline.tam_contacts_today} contactos, <strong>{data.pipeline.tam_paid_today} pagos validados</strong> · objetivo 5–10. Cartera: {data.pipeline.tam_payment_pending} pagos pendientes y {data.pipeline.tam_payment_review} en revisión.</p>}
+            {data.pipeline && typeof data.pipeline.tam_paid_today === 'number' && <p className="mt-2">Hoy: {data.pipeline.tam_contacts_today} contactos, <strong>{data.pipeline.tam_paid_today} pagos validados</strong> · meta general: {data.settings.daily_goal}. Cartera: {data.pipeline.tam_payment_pending} pagos pendientes y {data.pipeline.tam_payment_review} en revisión.</p>}
             {data.tamPromotion && <>
               <p className="mt-2">Texto listo para compartir, con inversión del catálogo. El enlace abre WhatsApp con una solicitud de inscripción al técnico.</p>
               <textarea aria-label="Promoción de Autorizaciones Médicas" readOnly value={data.tamPromotion.text} className="mt-2 w-full rounded-md bg-slate-950 p-2 text-sm" rows={5} />
