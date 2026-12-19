@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import sharp from 'sharp';
+import {approvedCommunityPhoto} from './community-reserve-photos.ts';
 import {makeContent} from './community-plan.ts';
 import {flyerOffer} from './community-flyer-offer.ts';
 import {parseCatalog} from './whatsapp-catalog.ts';
@@ -13,10 +15,12 @@ test('publisher rejects pre-update assets, and metadata starts with the exact co
  assert.ok(course);
  const base=makeContent(course,catalog,'2026-11-26','short',1);
  const p={...base,flyerOffer:flyerOffer(course,'2026-11-26')};
- const calls:Array<{url:string,body?:unknown}>=[];
+ const calls:Array<{url:string;body?:unknown;fileUrl?:string|null}>=[];
  const fetcher:typeof fetch=async(url,init)=>{
-  calls.push({url:String(url),body:init?.body?JSON.parse(String(init.body)):undefined});
-  return calls.length===1?Response.json({id:'123'}):Response.json({permalink_url:'https://facebook.com/123'});
+  calls.push({url:String(url),body:init?.body?JSON.parse(String(init.body)):undefined,fileUrl:new Headers(init?.headers).get('file_url')});
+  if(calls.length===1)return Response.json({video_id:'123',upload_url:'https://unexpected.invalid'});
+  if(calls.length<=3)return Response.json({success:true});
+  return Response.json({status:{video_status:'ready',publishing_phase:{status:'complete'}},permalink_url:'https://www.facebook.com/reel/123'});
  };
  const env={SUPABASE_URL:'https://test.supabase.co',META_PAGE_ID:'101'};
  const pub=new CommunityPublisher({} as never,env,fetcher);
@@ -26,8 +30,31 @@ test('publisher rejects pre-update assets, and metadata starts with the exact co
  const url=env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(p)+'.mp4';
  assert.equal(brandedMediaMatches({...p,assetKey:'unrelated'},url),false);
  assert.equal(brandedMediaMatches(p,url.replace(/\.mp4$/,'.jpg')),false);
- assert.equal((await pub.publish('facebook',p,url,async()=>{})).state,'published');
- const sent=calls[0].body as {title:string;description:string};
- assert.equal(sent.title,p.courseTitle);
- assert.ok(sent.description.startsWith(`${p.courseTitle}\nInscripción: ${p.flyerOffer.registration} · Mensualidad: ${p.flyerOffer.monthly}`));
+ const containerIds:string[]=[];
+ assert.equal((await pub.publish('facebook',p,url,async id=>{containerIds.push(id);})).state,'published');
+ assert.deepEqual(containerIds,['123']);
+ assert.equal(new URL(calls[0].url).pathname,'/v26.0/101/video_reels');
+ assert.deepEqual(calls[0].body,{upload_phase:'start'});
+ assert.equal(new URL(calls[1].url).hostname,'rupload.facebook.com');
+ assert.equal(calls[1].fileUrl,url);
+ const sent=new URL(calls[2].url).searchParams;
+ assert.equal(sent.get('video_state'),'PUBLISHED');
+ assert.equal(sent.get('title'),p.courseTitle);
+ assert.ok(sent.get('description')?.startsWith(`${p.courseTitle}\nInscripción: ${p.flyerOffer.registration} · Mensualidad: ${p.flyerOffer.monthly}`));
+ assert.match(sent.get('description')||'',/https:\/\/wa.me\/18096435502\?text=/);
+});
+
+test('scheduled reserve photos are real JPEGs, usable only by the matching course, format and date', async()=>{
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const course=catalog.courses.find(c=>c.title.endsWith('Autorizaciones Médicas'))!;
+ const initial=makeContent(course,catalog,'2026-12-19','flyer',0);
+ const p={...initial,assetKey:'17a152cf1de26ada5161673eb3d65753'};
+ const photo=await approvedCommunityPhoto(p,'2026-12-19');
+ assert.ok(photo);
+ const info=await sharp(photo).metadata();
+ assert.equal(info.format,'jpeg');
+ assert.ok(info.width>=640&&info.height>=360);
+ assert.equal(await approvedCommunityPhoto(p,'2026-12-20'),null);
+ assert.equal(await approvedCommunityPhoto({...p,courseTitle:'Otro curso'},'2026-12-19'),null);
+ assert.equal(await approvedCommunityPhoto({...p,kind:'short'},'2026-12-19'),null);
 });
