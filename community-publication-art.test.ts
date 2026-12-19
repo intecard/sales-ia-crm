@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import sharp from 'sharp';
-import {publicationSvg} from './community-publication-art.ts';
+import {openingReelText,publicationSvg} from './community-publication-art.ts';
 import {approvedCommunityPhoto} from './community-reserve-photos.ts';
 import {makeContent} from './community-plan.ts';
 import {flyerOffer} from './community-flyer-offer.ts';
@@ -41,7 +41,7 @@ test('publisher rejects pre-update assets, and metadata starts with the exact co
  const sent=new URL(calls[2].url).searchParams;
  assert.equal(sent.get('video_state'),'PUBLISHED');
  assert.equal(sent.get('title'),p.courseTitle);
- assert.ok(sent.get('description')?.startsWith(p.creative!.headline));
+ assert.ok(sent.get('description')?.startsWith(openingReelText(p.creative!)));
  assert.ok(sent.get('description')?.includes(`${p.courseTitle}\nInscripción: ${p.flyerOffer.registration} · Mensualidad: ${p.flyerOffer.monthly}`));
  assert.match(sent.get('description')||'',/https:\/\/wa.me\/18096435502\?text=/);
 });
@@ -109,6 +109,8 @@ test('only one scheduled reel enters the Instagram trial; its brand, offer and o
   flyerOffer:flyerOffer(course,'2026-12-19'),
  }));
  assert.equal(plan.filter(targetsNonFollowersFirst).length,1);
+ const lesson=plan[4].creative!;
+ assert.equal(openingReelText({...lesson,headline:'No es lo mismo: orientación sobre afiliación',question:'¿Qué debe saber una persona antes de afiliarse?'}),'¿Qué debe saber una persona antes de afiliarse?');
  assert.equal(targetsNonFollowersFirst({...plan[4],kind:'flyer'}),false);
  const p=plan[4];
  const calls:Record<string,unknown>[]=[];

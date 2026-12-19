@@ -1,3 +1,4 @@
+import { openingReelText } from './community-publication-art.ts';
 import {brandedMediaMatches} from './community-publication-assets.ts';
 import {isPublishableFlyer} from './community-flyer-offer.ts';
 import type { AdvertisingAgent } from './advertising-agent.ts';
@@ -119,9 +120,10 @@ export class CommunityPublisher {
     const contact = channel==='instagram'?'Escríbenos por WhatsApp: 809-643-5502.'
       :'Consulta fechas y pasos de inscripción en WhatsApp: https://wa.me/18096435502?text='+responseText;
     const opening = p.kind === 'short' || p.kind === 'promo_video';
-    const hook = p.creative?.headline || p.title;
+    const headline = p.creative?.headline || p.title;
+    const hook = opening&&p.creative ? openingReelText(p.creative) : headline;
     const detail = opening && p.creative?.points[0] ? p.creative.points[0] : '';
-    const editorialCopy = p.caption.startsWith(hook) ? p.caption.slice(hook.length).trimStart() : p.caption;
+    const editorialCopy = p.caption.startsWith(headline) ? p.caption.slice(headline.length).trimStart() : p.caption;
     const caption = (opening ? [hook, detail, summary, contact, editorialCopy] : [summary, hook, contact, editorialCopy])
       .filter(Boolean).join('\n\n');
     if(channel==='facebook') {

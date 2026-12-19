@@ -7,6 +7,13 @@ import type {CommunityPayload} from './community-plan.ts';
 
 const xml=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
 
+// Lead with a question the viewer could face on the job when the editorial
+// headline is only a label. Keep case, error and challenge hooks distinct.
+export function openingReelText(creative: NonNullable<CommunityPayload['creative']>) {
+ return /^(No es lo mismo:|Microclase:|Una idea clave|Una pausa útil|Lo que cambia)/i.test(creative.headline) && creative.question
+  ?creative.question:creative.headline;
+}
+
 export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'creative'|'flyerOffer'|'designSeed'>,logo:string,slide=0,photoJpeg?:string){
  const c=p.creative,o=p.flyerOffer;
  if(!c)throw Error('CM_CREATIVE_MISSING');
@@ -48,7 +55,7 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  ${tx('INTECA',x+logoSize+23,start+4,width-logoSize-23,62,48,pal.ink,true)}
  ${tx('INSTITUTO TÉCNICO DEL CARIBE',x+logoSize+23,start+62,width-logoSize-23,35,24,pal.ink,true)}
  </g>
- <g id="${hookFirst?'opening-hook':'course-title'}">${tx(hookFirst?headline:p.courseTitle,x,titleY,width,138,56,pal.ink,true)}</g>
+ <g id="${hookFirst?'opening-hook':'course-title'}">${tx(hookFirst?openingReelText(c):p.courseTitle,x,titleY,width,138,56,pal.ink,true)}</g>
  <g id="course-image-content">${image}</g>
  <g id="course-lesson">
  ${hookFirst?`<g id="course-title">${tx(p.courseTitle,x,lessonY,width,96,40,pal.ink,true)}</g>`:tx(headline,x,lessonY,width,80,34,pal.ink,true)}
