@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import sharp from 'sharp';
+import {openingReelText,publicationSvg} from './community-publication-art.ts';
 import {approvedCommunityPhoto} from './community-reserve-photos.ts';
 import {makeContent} from './community-plan.ts';
 import {flyerOffer} from './community-flyer-offer.ts';
 import {parseCatalog} from './whatsapp-catalog.ts';
-import {CommunityPublisher} from './community-publisher.ts';
+import {CommunityPublisher,targetsNonFollowersFirst} from './community-publisher.ts';
 import {brandedMediaKey,brandedMediaMatches} from './community-publication-assets.ts';
 
 test('publisher rejects pre-update assets, and metadata starts with the exact course and both prices',async()=>{
@@ -40,7 +41,8 @@ test('publisher rejects pre-update assets, and metadata starts with the exact co
  const sent=new URL(calls[2].url).searchParams;
  assert.equal(sent.get('video_state'),'PUBLISHED');
  assert.equal(sent.get('title'),p.courseTitle);
- assert.ok(sent.get('description')?.startsWith(`${p.courseTitle}\nInscripción: ${p.flyerOffer.registration} · Mensualidad: ${p.flyerOffer.monthly}`));
+ assert.ok(sent.get('description')?.startsWith(openingReelText(p.creative!)));
+ assert.ok(sent.get('description')?.includes(`${p.courseTitle}\nInscripción: ${p.flyerOffer.registration} · Mensualidad: ${p.flyerOffer.monthly}`));
  assert.match(sent.get('description')||'',/https:\/\/wa.me\/18096435502\?text=/);
 });
 
@@ -57,4 +59,71 @@ test('scheduled reserve photos are real JPEGs, usable only by the matching cours
  assert.equal(await approvedCommunityPhoto(p,'2026-12-20'),null);
  assert.equal(await approvedCommunityPhoto({...p,courseTitle:'Otro curso'},'2026-12-19'),null);
  assert.equal(await approvedCommunityPhoto({...p,kind:'short'},'2026-12-19'),null);
+});
+
+
+test('Instagram resumes the same branded clip after Meta processing and claims publishing exactly once',async()=>{
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const course=catalog.courses.find(c=>c.title.endsWith('Autorizaciones Médicas'))!;
+ const p={...makeContent(course,catalog,'2026-12-19','short',1),flyerOffer:flyerOffer(course,'2026-12-19')};
+ const env={SUPABASE_URL:'https://test.supabase.co',INSTAGRAM_BUSINESS_ACCOUNT_ID:'101'};
+ const url=env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(p)+'.mp4';
+ const calls:string[]=[]; let status='IN_PROGRESS';
+ const fetcher:typeof fetch=async(input)=>{
+  const path=new URL(String(input)).pathname;
+  calls.push(path);
+  if(path.endsWith('/media'))return Response.json({id:'123'});
+  if(path.endsWith('/123'))return Response.json({status_code:status});
+  if(path.endsWith('/media_publish'))return Response.json({id:'456'});
+  return Response.json({permalink:'https://www.instagram.com/reel/test/'});
+ };
+ const pub=new CommunityPublisher({} as never,env,fetcher);
+ const saved:string[]=[];
+ const started=await pub.publish('instagram',p,url,async id=>{saved.push(id);});
+ assert.deepEqual(started,{state:'processing',containerId:'123'});
+ assert.deepEqual(saved,['123']);
+ assert.equal(await pub.resumeInstagram('123',async()=>{throw Error('Premature publish');}),null);
+ status='FINISHED';
+ assert.equal(await pub.resumeInstagram('123',async()=>false),null);
+ assert.equal((await pub.resumeInstagram('123',async()=>true))?.state,'published');
+ status='PUBLISHED';
+ await assert.rejects(pub.resumeInstagram('123',async()=>{throw Error('Duplicate publish');}),/CM_EXTERNAL_ALREADY_PUBLISHED/);
+ assert.equal(calls.filter(path=>path.endsWith('/media')).length,1);
+ assert.equal(calls.filter(path=>path.endsWith('/media_publish')).length,1);
+ const first=publicationSvg(p,'data:image/png;base64,Logo',0);
+ const lesson=publicationSvg(p,'data:image/png;base64,Logo',1);
+ assert.ok(first.indexOf('id="opening-hook"') < first.indexOf('id="course-title"'));
+ for(const frame of [first,lesson]){
+  assert.match(frame,/id="institutional-logo"/);
+  assert.match(frame,/id="course-title"/);
+  assert.match(frame,/id="course-prices"/);
+ }
+});
+
+
+test('only one scheduled reel enters the Instagram trial; its brand, offer and organic CTA are preserved',async()=>{
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const course=catalog.courses.find(c=>c.title.endsWith('Autorizaciones Médicas'))!;
+ const plan=Array.from({length:8},(_,variant)=>({
+  ...makeContent(course,catalog,'2026-12-19','short',variant),
+  flyerOffer:flyerOffer(course,'2026-12-19'),
+ }));
+ assert.equal(plan.filter(targetsNonFollowersFirst).length,1);
+ const lesson=plan[4].creative!;
+ assert.equal(openingReelText({...lesson,headline:'No es lo mismo: orientación sobre afiliación',question:'¿Qué debe saber una persona antes de afiliarse?'}),'¿Qué debe saber una persona antes de afiliarse?');
+ assert.equal(targetsNonFollowersFirst({...plan[4],kind:'flyer'}),false);
+ const p=plan[4];
+ const calls:Record<string,unknown>[]=[];
+ const env={SUPABASE_URL:'https://test.supabase.co',INSTAGRAM_BUSINESS_ACCOUNT_ID:'101'};
+ const pub=new CommunityPublisher({} as never,env,async(_url,init)=>{
+  calls.push(JSON.parse(String(init?.body)));
+  return Response.json({id:'999'});
+ });
+ const url=env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(p)+'.mp4';
+ const flags:unknown[]=[];
+ await pub.publish('instagram',p,url,async(_id,opt)=>{flags.push(opt);});
+ assert.deepEqual(calls[0].trial_params,{graduation_strategy:'SS_PERFORMANCE'});
+ assert.equal(calls[0].share_to_feed,undefined);
+ assert.match(String(calls[0].caption),/WhatsApp: 809-643-5502/);
+ assert.deepEqual(flags,[{trial:true}]);
 });

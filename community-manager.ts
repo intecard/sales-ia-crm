@@ -38,7 +38,7 @@ export function isCurrentCommunityJob(row:Pick<CommunityJob,'slot'|'payload'>):b
 }
 export class CommunityManager {
   private running=false;
-  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>){}
+  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>&Partial<Pick<CommunityPublisher,'resumeInstagram'>>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>){}
   async settings(){return (await this.store.request('crm_community_settings?id=eq.inteca&limit=1'))[0];}
   async snapshot(){
     // Display due/next works first instead of hiding them behind years of old archived jobs.
@@ -68,7 +68,7 @@ export class CommunityManager {
       scope:'org_inteca_main',
       capabilities:{
         flyers:'Logo oficial, imagen del curso, nombre completo, inscripción y mensualidad visibles. Cada flyer espera una foto original del generador local. No se publica una ilustración en su lugar.',
-        verticalVideo:'8 reels diarios en Facebook e Instagram. Cada pieza espera una fotografía fotorrealista nueva del curso, sin pagar por generar la imagen.',
+        verticalVideo:'Hasta 8 reels diarios por red, con fotografía original y logo de INTECA. Un reel diario de Instagram prueba primero con no seguidores; Meta decide si amplía su distribución.',
         stories:'Calendario continuo sin caducidad: 1 post, 1 imagen y 8 reels al día en Facebook e Instagram; 1 video estándar en YouTube y 1 guion de INTEQUITO a las 21:00, pendiente de producción profesional',
         longVideo:'1 MP4 fotográfico diario en YouTube mediante renderizado local, y una segunda cita diaria para INTEQUITO hablando; el segundo video no se publica mientras no exista avatar, voz, derechos y presupuesto aprobado',
         communityReplies:'Ganchos y CTA al 809-643-5502; moderación y respuestas públicas requieren permisos',
@@ -149,13 +149,58 @@ export class CommunityManager {
     const settings=await this.settings();if(!settings.enabled)throw Error('CM_PAUSED');
     await this.store.request(`crm_community_jobs?id=eq.${id}&state=eq.blocked`,'PATCH',{state:'queued',last_error:null,scheduled_at:new Date().toISOString(),updated_at:new Date().toISOString()});
   }
+  private async resumeInstagramJobs(settings:{enabled:boolean;destinations?:Record<string,string>}){
+    if(!this.publisher.resumeInstagram)return;
+    const pending='state=eq.executing&channel=eq.instagram&result->>phase=eq.instagram_processing';
+    const rows:CommunityJob[]=await this.store.request(
+      `crm_community_jobs?${pending}&order=scheduled_at.asc&limit=4`
+    );
+    for(const row of rows){
+      const containerId=String(row.result?.containerId||'');
+      let claimed=false;
+      try{
+        if(!isCurrentCommunityJob(row)||!/^\d{1,40}$/.test(containerId)||
+           contentHash(row.payload)!==row.content_hash)throw Error('CM_EXTERNAL_UNKNOWN');
+        if(shouldMissCampaignSlot(row,new Date())||Date.now()-Date.parse(row.updated_at)>5*60_000)
+          throw Error('CM_PROCESSING_WINDOW_MISSED');
+        const current=await this.settings();
+        if(!current?.enabled||!settings.destinations?.instagram||
+           current.destinations?.instagram!==settings.destinations.instagram||
+           this.publisher.destination('instagram')!==settings.destinations.instagram)
+          throw Error('CM_DESTINATION_CHANGED');
+        const catalog=await this.catalog.get();
+        if(!catalog||catalog.hash!==row.payload.catalogHash)throw Error('CM_CATALOG_CHANGED');
+        const done=await this.publisher.resumeInstagram(containerId,async()=>{
+          // The only successful claim changes the phase before POST media_publish.
+          // Worker restarts or another instance cannot send it twice.
+          const locked=await this.store.request(
+            `crm_community_jobs?id=eq.${row.id}&${pending}&result->>containerId=eq.${containerId}`,'PATCH',
+            {result:{containerId,phase:'instagram_publishing',trial:row.result?.trial===true},updated_at:new Date().toISOString()});
+          claimed=locked.length===1;
+          return claimed;
+        });
+        if(done?.state==='published'&&claimed)
+          await this.store.request(
+            `crm_community_jobs?id=eq.${row.id}&state=eq.executing&result->>phase=eq.instagram_publishing`,'PATCH',
+            {state:'published',result:{...done,...(row.result?.trial===true?{delivery:'trial_non_followers'}:{})},last_error:null,updated_at:new Date().toISOString()});
+      }catch(e){
+        const reason=e instanceof Error&&/^CM_[A-Z_0-9]+$/.test(e.message)?e.message:'CM_INSTAGRAM_STATUS_UNAVAILABLE';
+        // A read-only temporary provider error can resolve on the next scheduled poll.
+        if(!claimed && (/^CM_PROVIDER_(429|5\d{2})$/.test(reason)||reason==='CM_INSTAGRAM_STATUS_UNAVAILABLE'))continue;
+        const phase=claimed?'instagram_publishing':'instagram_processing';
+        await this.store.request(`crm_community_jobs?id=eq.${row.id}&state=eq.executing&result->>phase=eq.${phase}`,'PATCH',
+          {state:'review_required',last_error:reason,updated_at:new Date().toISOString()}).catch(()=>{});
+      }
+    }
+  }
   async tick(){
     if(this.running)return;this.running=true;
     try{
       let settings=await this.settings();if(!settings?.enabled)return;
       await this.plan();settings=await this.settings();
       // Crash recovery retains an uncertain outcome for human reconciliation.
-      await this.store.request(`crm_community_jobs?state=in.(preparing,executing)&updated_at=lt.${encodeURIComponent(new Date(Date.now()-10*60_000).toISOString())}`,'PATCH',{state:'review_required',last_error:'CM_INTERRUPTED_REVIEW',updated_at:new Date().toISOString()});
+      await this.store.request(`crm_community_jobs?state=in.(preparing,executing)&or=(result->>phase.is.null,result->>phase.neq.instagram_processing)&updated_at=lt.${encodeURIComponent(new Date(Date.now()-10*60_000).toISOString())}`,'PATCH',{state:'review_required',last_error:'CM_INTERRUPTED_REVIEW',updated_at:new Date().toISOString()});
+      await this.resumeInstagramJobs(settings).catch(()=>{});
       const now=new Date().toISOString();
       const rows:CommunityJob[]=await this.store.request(`crm_community_jobs?state=eq.queued&scheduled_at=lte.${encodeURIComponent(now)}&order=scheduled_at.asc&limit=12`);
       for(const row of rows){
@@ -256,8 +301,10 @@ export class CommunityManager {
           const fresh=await this.catalog.get();if(fresh?.hash!==row.payload.catalogHash)throw Error('CM_CATALOG_CHANGED');
           phase='publish';
           await this.update(row.id,{state:'executing'});external=true;
-          const result=await this.publisher.publish(row.channel,publication,mediaUrl!,async id=>{await this.update(row.id,{result:{containerId:id}});});
-          await this.update(row.id,{state:result.state,result,last_error:null});
+          const result=await this.publisher.publish(row.channel,publication,mediaUrl!,async (id,flags)=>{
+            await this.update(row.id,{result:{containerId:id,...(row.channel==='instagram'?{phase:'instagram_processing',trial:flags?.trial===true}:{})},last_error:null});
+          });
+          if(result.state!=='processing')await this.update(row.id,{state:result.state,result,last_error:null});
         }catch(e){
           const raw=e instanceof Error?e.message:'';
           const reason=/^CM_[A-Z_0-9]+$/.test(raw)?raw:
