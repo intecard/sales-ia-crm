@@ -113,17 +113,37 @@ test('only one scheduled reel enters the Instagram trial; its brand, offer and o
  assert.equal(openingReelText({...lesson,headline:'No es lo mismo: orientación sobre afiliación',question:'¿Qué debe saber una persona antes de afiliarse?'}),'¿Qué debe saber una persona antes de afiliarse?');
  assert.equal(targetsNonFollowersFirst({...plan[4],kind:'flyer'}),false);
  const p=plan[4];
- const calls:Record<string,unknown>[]=[];
+ const calls:{url:URL,body:Record<string,unknown>}[]=[];
  const env={SUPABASE_URL:'https://test.supabase.co',INSTAGRAM_BUSINESS_ACCOUNT_ID:'101'};
- const pub=new CommunityPublisher({} as never,env,async(_url,init)=>{
-  calls.push(JSON.parse(String(init?.body)));
+ const pub=new CommunityPublisher({} as never,env,async(url,init)=>{
+  calls.push({url:new URL(String(url)),body:JSON.parse(String(init?.body))});
   return Response.json({id:'999'});
  });
  const url=env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(p)+'.mp4';
  const flags:unknown[]=[];
  await pub.publish('instagram',p,url,async(_id,opt)=>{flags.push(opt);});
- assert.deepEqual(calls[0].trial_params,{graduation_strategy:'SS_PERFORMANCE'});
- assert.equal(calls[0].share_to_feed,undefined);
- assert.match(String(calls[0].caption),/WhatsApp: 809-643-5502/);
+ assert.deepEqual(JSON.parse(calls[0].url.searchParams.get('trial_params')||'null'),{graduation_strategy:'SS_PERFORMANCE'});
+ assert.equal(calls[0].body.share_to_feed,undefined);
+ assert.match(String(calls[0].body.caption),/WhatsApp: 809-643-5502/);
  assert.deepEqual(flags,[{trial:true}]);
+
+ let attempts=0;
+ const fallback=new CommunityPublisher({} as never,env,async(request,init)=>{
+  attempts++;const query=new URL(String(request)).searchParams;
+  if(attempts===1){
+   assert.ok(query.has('trial_params'));
+   return Response.json({error:{code:100,error_subcode:1234,message:'untrusted detail'}},{status:400});
+  }
+  assert.equal(query.has('trial_params'),false);
+  assert.equal(JSON.parse(String(init?.body)).share_to_feed,true);
+  return Response.json({id:'777'});
+ });
+ const fallbacks:unknown[]=[];
+ await fallback.publish('instagram',p,url,async(id,opt)=>{fallbacks.push([id,opt]);});
+ assert.deepEqual(fallbacks,[['777',{trial:false,trialRejected:{code:100,subcode:1234}}]]);
+
+ let uncertain=0;
+ const timeout=new CommunityPublisher({} as never,env,async()=>{uncertain++;throw new Error('temporary transport');});
+ await assert.rejects(timeout.publish('instagram',p,url,async()=>{}),/temporary transport/);
+ assert.equal(uncertain,1);
 });

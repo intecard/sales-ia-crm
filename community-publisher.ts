@@ -6,7 +6,11 @@ import type { SocialChannel, CommunityPayload } from './community-plan.ts';
 export type PublicationResult =
   | { state: 'published' | 'uploaded_private'; id: string; url: string | null }
   | { state: 'processing'; containerId: string };
-type SaveContainer = (id: string, flags?: { trial: boolean }) => Promise<void>;
+type TrialRejection = { code: number; subcode?: number };
+type SaveContainer = (id: string, flags?: { trial: boolean; trialRejected?: TrialRejection }) => Promise<void>;
+class CommunityProviderError extends Error {
+ constructor(readonly http:number,readonly graph?:TrialRejection){super(`CM_PROVIDER_${http}`);}
+}
 
 export function targetsNonFollowersFirst(p: Pick<CommunityPayload,'kind'|'editorialDate'|'designSeed'>) {
   if (p.kind!=='short'||!p.editorialDate||!/^\d{4}-\d{2}-\d{2}$/.test(p.editorialDate))return false;
@@ -57,7 +61,16 @@ export class CommunityPublisher {
   }
   private async json(url:string,init:RequestInit={}){
     const r=await this.fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(60000)});
-    if(!r.ok)throw Error(`CM_PROVIDER_${r.status}`);return r.json();
+    if(!r.ok){
+      let graph:TrialRejection|undefined;
+      if(new URL(url).hostname==='graph.facebook.com'&&r.status===400){
+        const data=await r.json().catch(()=>null);
+        const code=data?.error?.code, subcode=data?.error?.error_subcode;
+        if(Number.isSafeInteger(code)&&code>0)graph={code,...(Number.isSafeInteger(subcode)&&subcode>0?{subcode}:{})};
+      }
+      throw new CommunityProviderError(r.status,graph);
+    }
+    return r.json();
   }
   private get graphVersion(){
     return /^v\d+\.0$/.test(this.env.META_GRAPH_API_VERSION||'')?this.env.META_GRAPH_API_VERSION:'v26.0';
@@ -136,12 +149,27 @@ export class CommunityPublisher {
     if(channel==='instagram') {
       const video=p.kind==='short';
       const trial=targetsNonFollowersFirst(p);
-      const reelOptions=trial?{trial_params:{graduation_strategy:'SS_PERFORMANCE'}}:{share_to_feed:true};
-      const container=await this.graph(`${this.destination(channel)}/media`,{
-        ...(video?{media_type:'REELS',video_url:url,...reelOptions}:p.kind==='story'?{media_type:'STORIES',image_url:url}:{image_url:url}),
+      const createMedia=`${this.destination(channel)}/media`;
+      const payload={
+        ...(video?{media_type:'REELS',video_url:url}:p.kind==='story'?{media_type:'STORIES',image_url:url}:{image_url:url}),
         ...(p.kind!=='story'?{caption:caption.slice(0,2200)}:{}),
-      });
-      if(!/^\d+$/.test(String(container.id||'')))throw Error('CM_EXTERNAL_UNKNOWN');await saveContainer(String(container.id),{trial});
+      };
+      let container:any, trialRejected:TrialRejection|undefined;
+      if(trial){
+        // Graph documents trial_params as a JSON value on the media creation query.
+        const param=new URLSearchParams({trial_params:JSON.stringify({graduation_strategy:'SS_PERFORMANCE'})});
+        try{container=await this.graph(createMedia+'?'+param,payload);}
+        catch(e){
+          // Only an explicit Meta validation rejection of creation can fall back.
+          // Never re-upload after a timeout, auth failure, throttling, or a container id.
+          if(!(e instanceof CommunityProviderError)||e.http!==400||!e.graph||
+             ![10,100,200].includes(e.graph.code))throw e;
+          trialRejected=e.graph;
+          container=await this.graph(createMedia,{...payload,share_to_feed:true});
+        }
+      }else container=await this.graph(createMedia,video?{...payload,share_to_feed:true}:payload);
+      if(!/^\d+$/.test(String(container.id||'')))throw Error('CM_EXTERNAL_UNKNOWN');
+      await saveContainer(String(container.id),{trial:trial&&!trialRejected,...(trialRejected?{trialRejected}:{})});
       return {containerId:String(container.id),state:'processing'};
     }
     const t=await this.json('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:this.env.YOUTUBE_CLIENT_ID||'',client_secret:this.env.YOUTUBE_CLIENT_SECRET||'',refresh_token:this.env.YOUTUBE_REFRESH_TOKEN||''}).toString()});
