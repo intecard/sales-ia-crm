@@ -175,14 +175,14 @@ export class CommunityManager {
           // Worker restarts or another instance cannot send it twice.
           const locked=await this.store.request(
             `crm_community_jobs?id=eq.${row.id}&${pending}&result->>containerId=eq.${containerId}`,'PATCH',
-            {result:{containerId,phase:'instagram_publishing',trial:row.result?.trial===true},updated_at:new Date().toISOString()});
+            {result:{containerId,phase:'instagram_publishing',trial:row.result?.trial===true,...(row.result?.trialRejected?{trialRejected:row.result.trialRejected}:{})},updated_at:new Date().toISOString()});
           claimed=locked.length===1;
           return claimed;
         });
         if(done?.state==='published'&&claimed)
           await this.store.request(
             `crm_community_jobs?id=eq.${row.id}&state=eq.executing&result->>phase=eq.instagram_publishing`,'PATCH',
-            {state:'published',result:{...done,...(row.result?.trial===true?{delivery:'trial_non_followers'}:{})},last_error:null,updated_at:new Date().toISOString()});
+            {state:'published',result:{...done,...(row.result?.trial===true?{delivery:'trial_non_followers'}:row.result?.trialRejected?{delivery:'standard_after_trial_rejection',trialRejected:row.result.trialRejected}:{})},last_error:null,updated_at:new Date().toISOString()});
       }catch(e){
         const reason=e instanceof Error&&/^CM_[A-Z_0-9]+$/.test(e.message)?e.message:'CM_INSTAGRAM_STATUS_UNAVAILABLE';
         // A read-only temporary provider error can resolve on the next scheduled poll.
@@ -244,7 +244,12 @@ export class CommunityManager {
           if(!row.payload.creative||!officialCourseEditorial(course).topics.some(t=>t.label===row.payload.creative!.topic))
             throw Error('CM_CREATIVE_TOPIC_MISMATCH');
           const recent:CommunityJob[]=await this.store.request(`crm_community_jobs?channel=eq.${row.channel}&state=in.(published,uploaded_private,preparing,executing,review_required)&scheduled_at=gte.${encodeURIComponent(new Date(Date.now()-7*86400000).toISOString())}&order=scheduled_at.desc&limit=100`);
-          const creatives=recent.filter(p=>p.id!==row.id&&p.payload.creative).map(p=>p.payload.creative!);
+          const retryOf = row.channel==='instagram'&&row.result?.phase==='retry_rejected_instagram_create'
+            ?row.result.recoveryOf:null;
+          const creatives=recent.filter(p=>p.id!==row.id&&p.payload.creative&&!(
+            p.id===retryOf&&p.state==='review_required'&&p.last_error==='CM_PROVIDER_400'&&
+            p.channel===row.channel&&p.content_hash===row.content_hash&&p.payload.assetKey===row.payload.assetKey&&
+            !p.result?.id&&!p.result?.containerId)).map(p=>p.payload.creative!);
           if(repeatedEditorial(row.payload.creative,creatives)||creatives[0]?.layout===row.payload.creative.layout)
             throw Error('CM_CREATIVE_TOO_SIMILAR');
           // Avatar scripts are never substituted by slideshow MP4s or sent to a paid provider automatically.
@@ -302,7 +307,7 @@ export class CommunityManager {
           phase='publish';
           await this.update(row.id,{state:'executing'});external=true;
           const result=await this.publisher.publish(row.channel,publication,mediaUrl!,async (id,flags)=>{
-            await this.update(row.id,{result:{containerId:id,...(row.channel==='instagram'?{phase:'instagram_processing',trial:flags?.trial===true}:{})},last_error:null});
+            await this.update(row.id,{result:{containerId:id,...(row.channel==='instagram'?{phase:'instagram_processing',trial:flags?.trial===true,...(flags?.trialRejected?{trialRejected:flags.trialRejected}:{})}:{})},last_error:null});
           });
           if(result.state!=='processing')await this.update(row.id,{state:result.state,result,last_error:null});
         }catch(e){
