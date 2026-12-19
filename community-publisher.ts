@@ -38,9 +38,41 @@ export class CommunityPublisher {
     const r=await this.fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(60000)});
     if(!r.ok)throw Error(`CM_PROVIDER_${r.status}`);return r.json();
   }
+  private get graphVersion(){
+    return /^v\d+\.0$/.test(this.env.META_GRAPH_API_VERSION||'')?this.env.META_GRAPH_API_VERSION:'v26.0';
+  }
   private graph(resource:string,body?:unknown){
-    const version=/^v\d+\.0$/.test(this.env.META_GRAPH_API_VERSION||'')?this.env.META_GRAPH_API_VERSION:'v26.0';
-    return this.json(`https://graph.facebook.com/${version}/${resource}`,{headers:{Authorization:`Bearer ${this.env.META_PAGE_ACCESS_TOKEN||''}`,'Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+    return this.json(`https://graph.facebook.com/${this.graphVersion}/${resource}`,{headers:{Authorization:`Bearer ${this.env.META_PAGE_ACCESS_TOKEN||''}`,'Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+  }
+  private async facebookReel(url:string,title:string,description:string,saveContainer:(id:string)=>Promise<void>){
+    const reelPath = this.destination('facebook') + '/video_reels';
+    const created = await this.graph(reelPath, {upload_phase:'start'});
+    const id = String(created.video_id||'');
+    if(!/^\d{1,40}$/.test(id))throw Error('CM_EXTERNAL_UNKNOWN');
+    // Save the provider id before moving to phases with uncertain external outcomes.
+    await saveContainer(id);
+    const stored = await this.json(`https://rupload.facebook.com/video-upload/${this.graphVersion}/${id}`,{
+      method:'POST',
+      headers:{Authorization:`OAuth ${this.env.META_PAGE_ACCESS_TOKEN||''}`,file_url:url},
+    });
+    if(stored.success!==true)throw Error('CM_FACEBOOK_REEL_UPLOAD');
+    const finishParams = new URLSearchParams({upload_phase:'finish',video_id:id,video_state:'PUBLISHED',title,description});
+    const accepted = await this.graph(reelPath+'?'+finishParams.toString(), {});
+    if(accepted.success!==true)throw Error('CM_FACEBOOK_REEL_FINISH');
+    // A successful finish accepts the Reel for encoding; it is not proof of publication.
+    for(let i=0;i<8;i++){
+      const check=await this.graph(`${id}?fields=status,permalink_url`);
+      const status=check.status;
+      if(status?.publishing_phase?.status==='complete'&&status?.video_status==='ready'){
+        const permalink=check.permalink_url;
+        return { id, url:typeof permalink==='string'&&permalink.startsWith('https://')
+          ?permalink:`https://www.facebook.com/reel/${id}`, state:'published' };
+      }
+      if(status?.video_status==='error'||status?.processing_phase?.status==='error')
+        throw Error('CM_FACEBOOK_REEL_PROCESSING');
+      if(i<7)await new Promise(resolve=>setTimeout(resolve,4000));
+    }
+    throw Error('CM_FACEBOOK_REEL_REVIEW');
   }
   async publish(channel:SocialChannel,p:CommunityPayload,url:string,saveContainer:(id:string)=>Promise<void>){
     const offer=p.flyerOffer;
@@ -49,10 +81,13 @@ export class CommunityPublisher {
     if(media.origin!==new URL(this.env.SUPABASE_URL||'').origin||!brandedMediaMatches(p,url))throw Error('CM_UNBRANDED_MEDIA');
     const summary=[p.courseTitle,`Inscripción: ${offer.registration} · Mensualidad: ${offer.monthly}`,
       `Duración: ${offer.duration}${offer.modality?' · Modalidad: '+offer.modality:''}`].join('\n');
-    const caption=`${summary}\n\n${p.title}\n\n${p.caption}`;
+    const responseText = encodeURIComponent('Hola, quiero conocer las fechas y los pasos de inscripción para ' + p.courseTitle + '.');
+    const contact = channel==='instagram'?'Escríbenos por WhatsApp: 809-643-5502.'
+      :'Consulta fechas y pasos de inscripción en WhatsApp: https://wa.me/18096435502?text='+responseText;
+    const caption=`${summary}\n\n${p.title}\n\n${p.caption}\n\n${contact}`;
     if(channel==='facebook') {
-      const video=p.kind==='short';
-      const result=await this.graph(`${this.destination(channel)}/${video?'videos':'photos'}`,video?{file_url:url,title:p.courseTitle.slice(0,100),description:caption}:{url,caption,published:true});
+      if(p.kind==='short')return this.facebookReel(url,p.courseTitle.slice(0,100),caption,saveContainer);
+      const result=await this.graph(`${this.destination(channel)}/photos`,{url,caption,published:true});
       const id=String(result.post_id||result.id||'');if(!/^\d+(?:_\d+)?$/.test(id))throw Error('CM_EXTERNAL_UNKNOWN');
       const link=await this.graph(`${id}?fields=permalink_url`).catch(()=>({}));
       return {id,url:typeof link.permalink_url==='string'?link.permalink_url:null,state:'published'};

@@ -1,3 +1,5 @@
+import { approvedCommunityPhoto } from './community-reserve-photos.ts';
+import { renderINTECAFlyer } from './community-flyer-renderer.ts';
 import {brandedMediaKey, brandedMediaMatches, publicationVideo} from './community-publication-assets.ts';
 import {diversifyPlan} from './community-editorial-history.ts';
 import {repeatedEditorial} from './community-editorial.ts';
@@ -219,7 +221,10 @@ export class CommunityManager {
             const native=await this.nativeFlyers?.media(publication,row.scheduled_at);
             if(brandedMediaMatches(publication,native))readyMedia=native??null;
           }
-          if((publication.kind==='flyer'||video)&&!readyMedia&&!videoPhoto){
+          const backupPhoto = !readyMedia && !videoPhoto && (publication.kind === 'flyer' || video)
+            ? await approvedCommunityPhoto(publication, rdDay(new Date(row.scheduled_at)))
+            : null;
+          if((publication.kind==='flyer'||video)&&!readyMedia&&!videoPhoto&&!backupPhoto){
             if(row.last_error!=='CM_PHOTO_PENDING')await this.store.request(
               `crm_community_jobs?id=eq.${row.id}&state=eq.queued`,'PATCH',{last_error:'CM_PHOTO_PENDING'});
             continue;
@@ -235,10 +240,14 @@ export class CommunityManager {
           phase='render';
           let mediaUrl=readyMedia;
           if(!mediaUrl){
-            if(video&&(!videoPhoto||!this.nativeFlyers))throw Error('CM_PHOTO_PENDING');
-            const bytes=video
-              ?await renderCommunityVideo(publication,await this.nativeFlyers!.readVideoPhoto(videoPhoto!))
-              :await renderCommunityImage(publication);
+            const photo = backupPhoto ?? (videoPhoto && this.nativeFlyers
+              ? await this.nativeFlyers.readVideoPhoto(videoPhoto) : null);
+            if ((video || publication.kind === 'flyer') && !photo) throw Error('CM_PHOTO_PENDING');
+            const bytes = video
+              ? await renderCommunityVideo(publication, photo!)
+              : publication.kind === 'flyer'
+                ? await renderINTECAFlyer(publication, process.cwd(), photo!)
+                : await renderCommunityImage(publication);
             phase='storage';
             mediaUrl=await storeCommunityAsset(brandedMediaKey(publication),bytes,video);
           }
