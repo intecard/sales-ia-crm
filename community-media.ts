@@ -29,7 +29,10 @@ export async function renderCommunityVideo(p:CommunityPayload,photo:Buffer) {
       await writeFile(path.join(dir,`${i}.jpg`),await renderEditorialImage(p,i,shot));
     }
     const output=path.join(dir,'short.mp4');
-    await exec(ffmpeg.path,['-y','-framerate','1/8','-i',path.join(dir,'%d.jpg'),'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100','-t','24','-c:v','libx264','-preset','veryfast','-threads','1','-r','30','-pix_fmt','yuv420p','-c:a','aac','-max_muxing_queue_size','4096','-shortest','-movflags','+faststart',output],{timeout:120000,maxBuffer:1024*1024});
+    const timeline=path.join(dir,'reel.ffconcat');
+    // Reveal the useful detail promptly, then hold the application and CTA for reading.
+    await writeFile(timeline,"ffconcat version 1.0\nfile '0.jpg'\nduration 4\nfile '1.jpg'\nduration 10\nfile '2.jpg'\nduration 10\nfile '2.jpg'\n");
+    await exec(ffmpeg.path,['-y','-f','concat','-safe','1','-i',timeline,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100','-t','24','-c:v','libx264','-preset','veryfast','-threads','1','-r','30','-pix_fmt','yuv420p','-c:a','aac','-max_muxing_queue_size','4096','-shortest','-movflags','+faststart',output],{timeout:120000,maxBuffer:1024*1024});
     return await readFile(output);
   } finally {await rm(dir,{recursive:true,force:true});}
 }

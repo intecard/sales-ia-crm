@@ -2,6 +2,18 @@ import {brandedMediaMatches} from './community-publication-assets.ts';
 import {isPublishableFlyer} from './community-flyer-offer.ts';
 import type { AdvertisingAgent } from './advertising-agent.ts';
 import type { SocialChannel, CommunityPayload } from './community-plan.ts';
+export type PublicationResult =
+  | { state: 'published' | 'uploaded_private'; id: string; url: string | null }
+  | { state: 'processing'; containerId: string };
+type SaveContainer = (id: string, flags?: { trial: boolean }) => Promise<void>;
+
+export function targetsNonFollowersFirst(p: Pick<CommunityPayload,'kind'|'editorialDate'|'designSeed'>) {
+  if (p.kind!=='short'||!p.editorialDate||!/^\d{4}-\d{2}-\d{2}$/.test(p.editorialDate))return false;
+  // One test among eight Reels, leaving the rest on normal public distribution.
+  const day = Number(p.editorialDate.slice(8,10));
+  return day >= 1 && day <= 31 && p.designSeed===day*37+4*111;
+}
+
 export class CommunityPublisher {
   constructor(private ads:AdvertisingAgent,private env=process.env,private fetcher:typeof fetch=fetch){}
   destination(channel:SocialChannel){return this.env[channel==='facebook'?'META_PAGE_ID':channel==='instagram'?'INSTAGRAM_BUSINESS_ACCOUNT_ID':'YOUTUBE_CHANNEL_ID']?.trim()||'';}
@@ -10,9 +22,17 @@ export class CommunityPublisher {
     if(!/^[a-zA-Z0-9_-]{1,100}$/.test(id))throw Error('CM_ID');
     const count=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:typeof v==='string'&&/^\d+$/.test(v)&&Number.isSafeInteger(Number(v))?Number(v):null;
     if(channel==='instagram'){
-      const d=await this.graph(`${id}?fields=like_count,comments_count`);
-      const account=await this.graph(`${this.destination(channel)}?fields=followers_count`).catch(()=>({}));
-      return {likes:count(d.like_count),comments:count(d.comments_count),followers:count(account.followers_count),views:null,reach:null,websiteVisits:null,conversions:null};
+      const [d,account,insights]=await Promise.all([
+        this.graph(`${id}?fields=like_count,comments_count`),
+        this.graph(`${this.destination(channel)}?fields=followers_count`).catch(()=>({})),
+        this.graph(`${id}/insights?metric=views,reach,shares`).catch(()=>({})),
+      ]);
+      const insight=(name:string)=>{
+        const item=Array.isArray(insights.data)?insights.data.find((v:any)=>v.name===name):null;
+        return count(item?.total_value?.value??item?.values?.at(-1)?.value);
+      };
+      return {likes:count(d.like_count),comments:count(d.comments_count),followers:count(account.followers_count),
+        views:insight('views'),reach:insight('reach'),shares:insight('shares'),websiteVisits:null,conversions:null};
     }
     if(channel==='facebook'){
       const d=await this.graph(`${id}?fields=shares,reactions.limit(0).summary(true),comments.limit(0).summary(true)`);
@@ -44,7 +64,7 @@ export class CommunityPublisher {
   private graph(resource:string,body?:unknown){
     return this.json(`https://graph.facebook.com/${this.graphVersion}/${resource}`,{headers:{Authorization:`Bearer ${this.env.META_PAGE_ACCESS_TOKEN||''}`,'Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
   }
-  private async facebookReel(url:string,title:string,description:string,saveContainer:(id:string)=>Promise<void>){
+  private async facebookReel(url:string,title:string,description:string,saveContainer:SaveContainer):Promise<PublicationResult>{
     const reelPath = this.destination('facebook') + '/video_reels';
     const created = await this.graph(reelPath, {upload_phase:'start'});
     const id = String(created.video_id||'');
@@ -74,7 +94,21 @@ export class CommunityPublisher {
     }
     throw Error('CM_FACEBOOK_REEL_REVIEW');
   }
-  async publish(channel:SocialChannel,p:CommunityPayload,url:string,saveContainer:(id:string)=>Promise<void>){
+  // Resuming a container never uploads the clip again. The caller claims the publish phase
+  // immediately before the one provider-side mutation.
+  async resumeInstagram(id:string, claim:()=>Promise<boolean>):Promise<PublicationResult|null>{
+    if(!/^\d{1,40}$/.test(id))throw Error('CM_EXTERNAL_UNKNOWN');
+    const {status_code:code}=await this.graph(`${id}?fields=status_code`);
+    if(code==='IN_PROGRESS')return null;
+    if(code==='PUBLISHED')throw Error('CM_EXTERNAL_ALREADY_PUBLISHED');
+    if(code!=='FINISHED')throw Error('CM_PROCESSING_FAILED');
+    if(!await claim())return null;
+    const result=await this.graph(`${this.destination('instagram')}/media_publish`,{creation_id:id});
+    if(!/^\d{1,40}$/.test(String(result.id||'')))throw Error('CM_EXTERNAL_UNKNOWN');
+    const link=await this.graph(`${result.id}?fields=permalink`).catch(()=>({}));
+    return {id:String(result.id),url:typeof link.permalink==='string'?link.permalink:null,state:'published'};
+  }
+  async publish(channel:SocialChannel,p:CommunityPayload,url:string,saveContainer:SaveContainer):Promise<PublicationResult>{
     const offer=p.flyerOffer;
     if(!offer||offer.course!==p.courseTitle||!isPublishableFlyer(offer))throw Error('CM_PUBLICATION_PRICE_MISSING');
     const media=new URL(url);
@@ -84,7 +118,12 @@ export class CommunityPublisher {
     const responseText = encodeURIComponent('Hola, quiero conocer las fechas y los pasos de inscripción para ' + p.courseTitle + '.');
     const contact = channel==='instagram'?'Escríbenos por WhatsApp: 809-643-5502.'
       :'Consulta fechas y pasos de inscripción en WhatsApp: https://wa.me/18096435502?text='+responseText;
-    const caption=`${summary}\n\n${p.title}\n\n${p.caption}\n\n${contact}`;
+    const opening = p.kind === 'short' || p.kind === 'promo_video';
+    const hook = p.creative?.headline || p.title;
+    const detail = opening && p.creative?.points[0] ? p.creative.points[0] : '';
+    const editorialCopy = p.caption.startsWith(hook) ? p.caption.slice(hook.length).trimStart() : p.caption;
+    const caption = (opening ? [hook, detail, summary, contact, editorialCopy] : [summary, hook, contact, editorialCopy])
+      .filter(Boolean).join('\n\n');
     if(channel==='facebook') {
       if(p.kind==='short')return this.facebookReel(url,p.courseTitle.slice(0,100),caption,saveContainer);
       const result=await this.graph(`${this.destination(channel)}/photos`,{url,caption,published:true});
@@ -94,20 +133,14 @@ export class CommunityPublisher {
     }
     if(channel==='instagram') {
       const video=p.kind==='short';
-      const container=await this.graph(`${this.destination(channel)}/media`,{...(video?{media_type:'REELS',video_url:url,share_to_feed:true}:p.kind==='story'?{media_type:'STORIES',image_url:url}:{image_url:url}),...(p.kind!=='story'?{caption:caption.slice(0,2200)}:{})});
-      if(!/^\d+$/.test(String(container.id||'')))throw Error('CM_EXTERNAL_UNKNOWN');await saveContainer(String(container.id));
-      let ready=false;
-      for(let n=0;n<12;n++){
-        const status=await this.graph(`${container.id}?fields=status_code`);
-        if(status.status_code==='FINISHED'){ready=true;break;}
-        if(['ERROR','EXPIRED'].includes(status.status_code))throw Error('CM_PROCESSING_FAILED');
-        await new Promise(resolve=>setTimeout(resolve,4000));
-      }
-      if(!ready)throw Error('CM_PROCESSING_REVIEW');
-      const result=await this.graph(`${this.destination(channel)}/media_publish`,{creation_id:container.id});
-      if(!result.id)throw Error('CM_EXTERNAL_UNKNOWN');
-      const link=await this.graph(`${result.id}?fields=permalink`).catch(()=>({}));
-      return {id:String(result.id),url:typeof link.permalink==='string'?link.permalink:null,state:'published'};
+      const trial=targetsNonFollowersFirst(p);
+      const reelOptions=trial?{trial_params:{graduation_strategy:'SS_PERFORMANCE'}}:{share_to_feed:true};
+      const container=await this.graph(`${this.destination(channel)}/media`,{
+        ...(video?{media_type:'REELS',video_url:url,...reelOptions}:p.kind==='story'?{media_type:'STORIES',image_url:url}:{image_url:url}),
+        ...(p.kind!=='story'?{caption:caption.slice(0,2200)}:{}),
+      });
+      if(!/^\d+$/.test(String(container.id||'')))throw Error('CM_EXTERNAL_UNKNOWN');await saveContainer(String(container.id),{trial});
+      return {containerId:String(container.id),state:'processing'};
     }
     const t=await this.json('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:this.env.YOUTUBE_CLIENT_ID||'',client_secret:this.env.YOUTUBE_CLIENT_SECRET||'',refresh_token:this.env.YOUTUBE_REFRESH_TOKEN||''}).toString()});
     if(!t.access_token)throw Error('CM_YOUTUBE_AUTH');

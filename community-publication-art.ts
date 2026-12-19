@@ -26,6 +26,7 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  const lessonY=imageY+imageH+31;
  const factsY=portrait?1266:1000;
  const details=o.modality?`Duración: ${o.duration} · Modalidad: ${o.modality}`:`Duración: ${o.duration}`;
+ const hookFirst=slide===0&&(p.kind==='short'||p.kind==='promo_video');
  const headline=slide===1?c.topic:slide===2?'Ponlo en práctica':c.headline;
  const body=slide===1?(c.points[1]||c.points[0]):slide===2?c.takeaway:c.points[0];
  const inset=Math.floor(position/4)*13;
@@ -47,11 +48,11 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  ${tx('INTECA',x+logoSize+23,start+4,width-logoSize-23,62,48,pal.ink,true)}
  ${tx('INSTITUTO TÉCNICO DEL CARIBE',x+logoSize+23,start+62,width-logoSize-23,35,24,pal.ink,true)}
  </g>
- <g id="course-title">${tx(p.courseTitle,x,titleY,width,138,56,pal.ink,true)}</g>
+ <g id="${hookFirst?'opening-hook':'course-title'}">${tx(hookFirst?headline:p.courseTitle,x,titleY,width,138,56,pal.ink,true)}</g>
  <g id="course-image-content">${image}</g>
  <g id="course-lesson">
- ${tx(headline,x,lessonY,width,80,34,pal.ink,true)}
- ${tx(body,x,lessonY+79,width,factsY-lessonY-87,28)}
+ ${hookFirst?`<g id="course-title">${tx(p.courseTitle,x,lessonY,width,96,40,pal.ink,true)}</g>`:tx(headline,x,lessonY,width,80,34,pal.ink,true)}
+ ${tx(body,x,lessonY+(hookFirst?97:79),width,factsY-lessonY-(hookFirst?104:87),28)}
  </g>
  ${tx(details,x,factsY,width,56,26,pal.ink,true)}
  <g id="course-prices">
