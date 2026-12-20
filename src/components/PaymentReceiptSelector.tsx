@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-type Receipt = { id: string; created_at: string };
+type Receipt = { id: string; created_at: string; source_event_id?: string | null };
 export function PaymentReceiptSelector({
   contactKey,
   onSelect,
@@ -14,15 +14,15 @@ export function PaymentReceiptSelector({
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch(`/api/sales/${contactKey}/receipts`),
-      fetch(`/api/sales/${contactKey}/events`),
+    const controller = new AbortController();
+    const read = () => Promise.all([
+      fetch(`/api/sales/${contactKey}/receipts`, { signal: controller.signal }),
+      fetch(`/api/sales/${contactKey}/events`, { signal: controller.signal }),
     ])
       .then(async (responses) => {
         if (responses.some((r) => !r.ok)) throw Error('No se pudieron consultar los recibos.');
         const [files, events] = await Promise.all(responses.map((r) => r.json()));
-        if (active) {
+        if (!controller.signal.aborted) {
           setReceipts(files);
           setMedia(
             events.filter(
@@ -33,10 +33,13 @@ export function PaymentReceiptSelector({
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (!controller.signal.aborted) setError(e.message);
       });
+    void read();
+    const timer = window.setInterval(read, 20000);
     return () => {
-      active = false;
+      controller.abort();
+      window.clearInterval(timer);
     };
   }, [contactKey]);
   async function save(body: unknown) {
@@ -87,7 +90,7 @@ export function PaymentReceiptSelector({
           className="mt-1 block max-w-full text-xs"
         />
       </label>
-      {media.map((item) => (
+      {media.filter((item) => !receipts.some((receipt) => receipt.source_event_id === item.id)).map((item) => (
         <button
           key={item.id}
           type="button"

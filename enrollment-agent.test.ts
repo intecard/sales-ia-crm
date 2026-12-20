@@ -49,6 +49,32 @@ test('receipt rejects scripts and oversize data; recognizes actual document sign
   assert.throws(() => receiptMime(Buffer.from('<html>not a receipt</html>')), /RECEIPT_INVALID/);
   assert.throws(() => receiptMime(Buffer.alloc(5242881)), /RECEIPT_INVALID/);
 });
+test('an inbound WhatsApp receipt is archived for review with its original CRM event', async (t) => {
+  const event = { id: 'saved-event', details: { mediaId: 'test-only', mediaType: 'document' } };
+  const store = new SalesStore();
+  store.request = async (path) => {
+    const filter = new URLSearchParams(path.split('?')[1]);
+    assert.equal(filter.get('kind'), 'eq.inbound');
+    assert.equal(filter.get('contact_key'), 'eq.test-contact');
+    assert.equal(filter.get('external_id'), 'eq.wamid.test');
+    return [event];
+  };
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = String(input);
+    if (url.startsWith('https://graph.facebook.com/')) return Response.json({ url: 'https://example.fbsbx.com/receipt' });
+    assert.equal(url, 'https://example.fbsbx.com/receipt');
+    return new Response('%PDF-1.7\nTEST');
+  });
+  const agent = new EnrollmentAgent(store, {});
+  agent.uploadReceipt = async (key, bytes, actor, eventId) => {
+    assert.equal(key, 'test-contact');
+    assert.equal(receiptMime(bytes), 'application/pdf');
+    assert.equal(actor, 'Agente WhatsApp INTECA');
+    assert.equal(eventId, event.id);
+    return { id: 'archived-receipt' };
+  };
+  assert.equal((await agent.captureWhatsAppReceipt('test-contact', 'wamid.test')).id, 'archived-receipt');
+});
 test('welcome never claims campus access before provisioning and never fabricates credentials', () => {
   const r = row();
   r.campus_status = 'pending';
@@ -268,4 +294,22 @@ test('an academic course map conflict cannot be overwritten by a background work
     }
   } as unknown as SalesStore,{});
   await assert.rejects(agent.resolveCourseMapping({collection:()=>({get:async()=>({docs})})} as any,title),/COURSE_MAPPING_REQUIRED/);
+});
+
+test('a legacy TAM sale can match a unique technical campus course and skips the master', async () => {
+  const document = (id: string, title: string) => ({ id, get: () => title });
+  const documents = [document('master', 'Máster en Oficial de Autorizaciones Médicas')];
+  const db = { collection: () => ({ get: async () => ({ docs: documents }) }) } as any;
+  const store = new SalesStore();
+  store.request = async (path, method) => {
+    if (method === 'POST') assert.equal(path, 'crm_campus_course_mapping');
+    return [];
+  };
+  const agent = new EnrollmentAgent(store, {});
+  const legacy = 'Técnico u Oficial de Autorizaciones Médicas';
+  await assert.rejects(agent.resolveCourseMapping(db, legacy), /COURSE_MAPPING_REQUIRED/);
+  documents.push(document('tam', 'Técnico en Oficial de Autorizaciones Médicas'));
+  assert.equal((await agent.resolveCourseMapping(db, legacy)).campus_course_id, 'tam');
+  documents.push(document('other-tam', 'Técnico en Autorizaciones Médicas'));
+  await assert.rejects(agent.resolveCourseMapping(db, legacy), /COURSE_MAPPING_REQUIRED/);
 });

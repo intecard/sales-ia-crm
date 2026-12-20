@@ -463,7 +463,8 @@ function findWhatsAppContactName(event: any, waId: string) {
 
 async function generateWhatsAppAutoReply(userMessage: string, conversation: Conversation, customerName?: string, hasPhone = false, salesState?: SalesOpportunity) {
   const policy = salesStore.configured() ? await salesFollowup.settings().catch(() => null) : null;
-  const instructions = (usesInternationalUsd(conversation) ? policy?.international_payment_instructions : policy?.payment_instructions) || process.env.WHATSAPP_PAYMENT_INSTRUCTIONS || '';
+  const instructions = policy?.payment_instructions?.trim() || process.env.WHATSAPP_PAYMENT_INSTRUCTIONS?.trim() || '';
+  const internationalInstructions = policy?.international_payment_instructions?.trim() || '';
   const pricingAnswer = internationalPriceReply(conversation, userMessage);
 
   if (salesState?.stage === 'won' && isPaymentQuestion(userMessage)) return { reply: 'Tu pago de inscripción ya está validado. El grupo y el acceso al campus están pendientes de confirmación. Si deseas pagar otro concepto, indícalo para que INTECA lo revise.', awaiting: '' as AwaitingField };
@@ -473,10 +474,23 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
   if (consentAnswer) return consentAnswer;
   
   const originalCatalog = await whatsAppCatalog.get();
+  const internationalUsd = usesInternationalUsd(conversation);
   const catalog = originalCatalog ? internationalCatalog(originalCatalog, conversation) : null;
-  if (isPaymentQuestion(userMessage) || (conversation.awaiting === 'payment' && /^(sí|si|claro|por favor)[.!\s]*$/i.test(userMessage))) {
-    const payment = catalogPaymentReply(policy?.payment_instructions && catalog ? { ...catalog, payments: '' } : catalog, conversation, instructions);
-    if (usesInternationalUsd(conversation)) payment.reply = `${USD_OFFER}\n\n${payment.reply}`;
+  const choseCourseForPayment = conversation.awaiting === 'course' && conversation.facts.paymentRequested && originalCatalog
+    && !/[?¿]/.test(userMessage) && findCourses(originalCatalog, userMessage).length === 1;
+  if (isPaymentQuestion(userMessage) || choseCourseForPayment || (conversation.awaiting === 'payment' && /^(sí|si|claro|por favor)[.!\s]*$/i.test(userMessage))) {
+    if (internationalUsd) {
+      const course = catalog && findCourses(catalog, conversation.facts.course || '');
+      if (!course || course.length !== 1) return { reply: '¿Para cuál curso necesitas las instrucciones de pago en dólares?', awaiting: 'course' as const };
+      if (!internationalInstructions) return { reply: `${USD_OFFER}\n\nSolicita las instrucciones oficiales para pagos internacionales en intecaedu@gmail.com antes de transferir.`, awaiting: '' as const };
+      const payment = internationalInstructions.replace(/\[Nombre del curso\]/g, () => course[0].title);
+      return { reply: `${USD_OFFER}\n\n${payment}\n\nEnvía el comprobante para revisión. INTECA confirmará el pago y la matrícula tras verificar el abono.`, awaiting: '' as const };
+    }
+    if (conversation.facts.paymentCurrency === 'USD' && conversation.facts.residesAbroad !== false)
+      return { reply: '¿Resides fuera de República Dominicana? Necesito confirmarlo para enviarte las instrucciones de pago correctas.', awaiting: '' as const };
+    if (conversation.facts.residesAbroad && !conversation.facts.paymentCurrency)
+      return { reply: '¿Pagarás en dólares o en pesos dominicanos? Así te envío las instrucciones correctas.', awaiting: '' as const };
+    const payment = catalogPaymentReply(instructions && catalog ? { ...catalog, payments: '' } : catalog, conversation, instructions);
     const facts = catalogReply(catalog, conversation, userMessage);
     return facts ? { reply: `${facts.reply}\n\n${payment.reply}`, awaiting: payment.awaiting } : payment;
   }
@@ -500,7 +514,7 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
       history: conversation.turns,
     });
     const response = await generateGeminiContentWithFallback(contents, {
-      systemInstruction: `${catalogPrompt(catalog)}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\n${TAM_COMMERCIAL_GUIDE}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nINSTRUCCIONES DE PAGO AUTORIZADAS:\n${instructions}\nSi el interesado pospone su decisión, pregunta si autoriza que le escribamos después. No des por aceptado el seguimiento por silencio.`,
+      systemInstruction: `${catalogPrompt(catalog)}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\n${TAM_COMMERCIAL_GUIDE}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nSi el interesado pide los datos de pago, indícale que escriba «Instrucciones de pago» para recibirlos según su curso y moneda. Si pospone su decisión, pregunta si autoriza que le escribamos después.`,
       temperature: 0.2,
       maxOutputTokens: 4096,
       responseMimeType: 'application/json',
@@ -609,7 +623,8 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
         if (previousSale) conversation.facts = { ...previousSale.profile, ...conversation.facts };
         rememberUser(conversation, userMessage, messageId, false);
         rememberSalesPreferences(conversation, userMessage);
-        rememberCatalogCourse(await whatsAppCatalog.get(), conversation, userMessage);
+        const catalog = await whatsAppCatalog.get();
+        rememberCatalogCourse(catalog, conversation, userMessage);
         await whatsAppConversations.save(memoryKey, conversation);
         const customerName = conversation.facts.fullName || profileName;
         let sale: SalesOpportunity | undefined;
@@ -622,6 +637,15 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
           if (usesInternationalUsd(conversation) && !['won','payment_review'].includes(sale.stage) && !(previousSale?.profile.residesAbroad && previousSale?.profile.paymentCurrency === 'USD')) {
             await salesStore.request(`crm_sales_opportunities?contact_key=eq.${memoryKey}`, 'PATCH', { expected_amount: null });
             sale.expected_amount = null;
+          }
+          if (settings?.enabled && sale.control === 'auto' && (sale.stage === 'enrollment' || sale.stage === 'payment_pending')) {
+            const inboundSale = sale;
+            sale = await salesStore.applyCatalogQuote(inboundSale, catalog).catch(() => inboundSale);
+          }
+          if (signed && sale.control !== 'opted_out' && sale.stage === 'payment_review' && ['image', 'document'].includes(message.type) && message[message.type]?.id) {
+            void enrollmentAgent.captureWhatsAppReceipt(memoryKey, messageId).catch(error => {
+              console.warn('WhatsApp receipt capture pending', { code: enrollmentError(error) });
+            });
           }
           await salesFollowup.notify(sale).catch(() => console.warn('Owner alert queue unavailable'));
           // A paused or opted-out contact stays silent until a human intervenes.
@@ -1731,6 +1755,7 @@ app.use('/api/sales', (req, res, next) => {
 const salesActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('verify_payment'), data: z.object({ bank: z.enum(['Banreservas', 'Qik', 'Banco Popular']), reference: z.string().trim().min(3).max(100), amount: z.number().positive().max(1000000), confirmed: z.literal(true), receiptId: z.string().uuid(), receiptReviewed: z.literal(true) }) }),
   z.object({ action: z.literal('quote'), data: z.object({ amount: z.number().positive().max(1000000) }) }),
+  z.object({ action: z.literal('apply_catalog_quote'), data: z.object({}).default({}) }),
   z.object({ action: z.literal('follow_up'), data: z.object({ note: z.string().trim().min(3).max(1000), at: z.string().datetime() }) }),
   z.object({ action: z.enum(['pause', 'resume', 'complete_task']), data: z.object({}).default({}) }),
 ]);
@@ -1818,7 +1843,7 @@ app.post('/api/sales/enrollments/:id/retry', async (req, res) => {
   } catch (error) { return salesError(res, error); }
 });
 app.get('/api/sales/:key/receipts', async (req, res) => {
-  try { return res.json(await salesStore.request(`crm_payment_receipts?contact_key=eq.${encodeURIComponent(req.params.key)}&select=id,mime_type,created_at&order=created_at.desc`)); }
+  try { return res.json(await salesStore.request(`crm_payment_receipts?contact_key=eq.${encodeURIComponent(req.params.key)}&select=id,mime_type,created_at,source_event_id&order=created_at.desc`)); }
   catch (error) { return salesError(res, error); }
 });
 app.post('/api/sales/:key/receipts', async (req, res) => {
@@ -1827,7 +1852,7 @@ app.post('/api/sales/:key/receipts', async (req, res) => {
   try {
     const actor = getConfiguredAdminCredentials().email!;
     const receipt = 'eventId' in parsed.data ? await enrollmentAgent.importWhatsAppReceipt(req.params.key, parsed.data.eventId, actor) : await enrollmentAgent.uploadReceipt(req.params.key, Buffer.from(parsed.data.base64, 'base64'), actor);
-    return res.json({ id: receipt.id, mime_type: receipt.mime_type, created_at: receipt.created_at });
+    return res.json({ id: receipt.id, mime_type: receipt.mime_type, created_at: receipt.created_at, source_event_id: receipt.source_event_id });
   } catch (error) { return salesError(res, new Error(enrollmentError(error))); }
 });
 app.get('/api/sales/receipts/:id/content', async (req, res) => {
@@ -1870,6 +1895,14 @@ app.post('/api/sales/:key/action', async (req, res) => {
   const parsed = salesActionSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Completa los datos requeridos y confirma la verificación bancaria.' });
   try {
+    if (parsed.data.action === 'apply_catalog_quote') {
+      const sale = await salesStore.get(req.params.key);
+      if (!sale) return salesError(res, new Error('UNKNOWN_CONTACT'));
+      if (sale.stage === 'won') return salesError(res, new Error('ALREADY_PAID'));
+      const opportunity = await salesStore.applyCatalogQuote(sale, await whatsAppCatalog.get());
+      if (opportunity.expected_amount === null) return res.status(409).json({ error: 'El catálogo no confirma un importe aplicable en RD$. Verifica el curso y la moneda o registra el importe acordado.' });
+      return res.json({ success: true, opportunity });
+    }
     const opportunity = await salesStore.request('rpc/crm_sales_admin_action', 'POST', {
       p_key: req.params.key, p_action: parsed.data.action, p_data: parsed.data.data, p_actor: getConfiguredAdminCredentials().email,
     });

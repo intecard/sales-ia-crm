@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { Conversation } from './whatsapp-conversation.ts';
 import { isPaymentQuestion } from './whatsapp-conversation.ts';
+import { catalogDopAmount } from './catalog-pricing.ts';
+import { findCourses, type Catalog } from './whatsapp-catalog.ts';
 
 export interface SalesOpportunity {
   contact_key: string;
@@ -214,6 +216,25 @@ export class SalesStore {
         `crm_sales_opportunities?contact_key=eq.${encodeURIComponent(key)}&select=*`,
       )
     )[0];
+  }
+  async applyCatalogQuote(sale: SalesOpportunity, catalog: Catalog | null) {
+    if (sale.stage === 'won' || sale.expected_amount !== null || !catalog || !sale.profile.course) return sale;
+    if (sale.profile.paymentCurrency === 'USD' || (sale.profile.residesAbroad && !sale.profile.paymentCurrency)) return sale;
+    const courses = findCourses(catalog, sale.profile.course);
+    const amount = courses.length === 1 ? catalogDopAmount(courses[0].investment, 'inscripcion') : null;
+    if (amount === null) return sale;
+
+    const filters = new URLSearchParams({
+      contact_key: `eq.${sale.contact_key}`,
+      expected_amount: 'is.null',
+      updated_at: `eq.${sale.updated_at}`,
+      stage: 'neq.won',
+    });
+    const rows: SalesOpportunity[] = await this.request(`crm_sales_opportunities?${filters}`, 'PATCH', {
+      expected_amount: amount,
+      updated_at: new Date().toISOString(),
+    });
+    return rows[0] ?? (await this.get(sale.contact_key)) ?? sale;
   }
   async inbound(
     key: string,

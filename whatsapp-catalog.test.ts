@@ -49,6 +49,10 @@ test('payment instructions use explicit CRM source when TXT has none and never g
   const withPayments = parseCatalog(fixture + '\nMétodos de pago\nBanco CAT-ONLY, cuenta de prueba.');
   assert.match(catalogPaymentReply(withPayments, chat, 'TEST-ONLY').reply, /CAT-ONLY/);
   assert.doesNotMatch(catalogPaymentReply(withPayments, chat, 'TEST-ONLY').reply, /TEST-ONLY/);
+  const unknown = catalogPaymentReply(catalog, newConversation(), 'TEST-ONLY');
+  assert.equal(unknown.awaiting, 'course');
+  assert.doesNotMatch(unknown.reply, /TEST-ONLY/);
+  assert.doesNotMatch(catalogPaymentReply(null, chat, 'TEST-ONLY').reply, /TEST-ONLY/);
 });
 
 test('refreshes file changes without restart, shares concurrent reads, and fails closed on stale data', async () => {

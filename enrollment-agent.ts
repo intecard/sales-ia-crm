@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { SalesStore, type SalesOpportunity } from './sales-agent.ts';
 import { buildWhatsAppTextPayload, type WhatsAppRecipient } from './whatsapp-routing.ts';
+import { isTamTitle, TAM_TITLE } from './tam-commercial.ts';
 
 export interface Enrollment {
   id: string;
@@ -223,22 +224,24 @@ export class EnrollmentAgent {
       checkedAt:new Date().toISOString()
     };
   }
-  /** Only exact canonical course titles are mapped automatically.
-   * Different courses (e.g. "Autorizaciones Médicas" vs "Técnico en Autorizaciones Médicas")
-   * still require the academic administrator's explicit mapping.
-   */
+  /** Match the stored title or an explicitly supported legacy name for the same TAM program. */
   async resolveCourseMapping(db:import('firebase-admin/firestore').Firestore,courseTitle:string){
     const rows=await this.store.request(
       `crm_campus_course_mapping?course_title=eq.${encodeURIComponent(courseTitle)}&select=*`
     );
     if(rows?.[0])return rows[0] as {campus_course_id:string;campus_course_title:string};
+    if (isTamTitle(courseTitle) && courseTitle !== TAM_TITLE) {
+      const canonical = await this.store.request(`crm_campus_course_mapping?course_title=eq.${encodeURIComponent(TAM_TITLE)}&select=*`);
+      if (canonical?.[0]) return canonical[0];
+    }
     const courses=await db.collection('courses').get();
     const normal=(s:string)=>s.normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('es');
     const exact=courses.docs.filter(doc=>normal(String(doc.get('title')||''))===normal(courseTitle));
-    if(exact.length!==1)throw Error('COURSE_MAPPING_REQUIRED');
-    const doc=exact[0],body={
+    const matches = exact.length || !isTamTitle(courseTitle) ? exact : courses.docs.filter(doc => isTamTitle(String(doc.get('title') || '')));
+    if(matches.length!==1)throw Error('COURSE_MAPPING_REQUIRED');
+    const doc=matches[0],body={
       course_title:courseTitle,campus_course_id:doc.id,
-      campus_course_title:String(doc.get('title')),verified_by:'auto_exact_live',
+      campus_course_title:String(doc.get('title')),verified_by:exact.length ? 'auto_exact_live' : 'auto_tam_alias',
       updated_at:new Date().toISOString()
     };
     try{await this.store.request('crm_campus_course_mapping','POST',body);}
@@ -592,10 +595,23 @@ export class EnrollmentAgent {
   }
   async importWhatsAppReceipt(key: string, eventId: string, actor: string) {
     const event = (
-      await this.store.request(`crm_sales_events?id=eq.${eventId}&contact_key=eq.${key}&select=*`)
+      await this.store.request(`crm_sales_events?id=eq.${encodeURIComponent(eventId)}&contact_key=eq.${encodeURIComponent(key)}&kind=eq.inbound&select=id,details`)
     )[0];
+    return this.importReceiptEvent(key, event, actor);
+  }
+  async captureWhatsAppReceipt(key: string, messageId: string) {
+    const filters = new URLSearchParams({
+      external_id: `eq.${messageId}`,
+      contact_key: `eq.${key}`,
+      kind: 'eq.inbound',
+      select: 'id,details',
+    });
+    const events = await this.store.request(`crm_sales_events?${filters}`);
+    return this.importReceiptEvent(key, events[0], 'Agente WhatsApp INTECA');
+  }
+  private async importReceiptEvent(key: string, event: { id: string; details: { mediaId?: string; mediaType?: string } } | undefined, actor: string) {
     const mediaId = event?.details?.mediaId;
-    if (!mediaId || !['image', 'document'].includes(event?.details?.mediaType))
+    if (!event || !mediaId || !['image', 'document'].includes(event.details.mediaType || ''))
       throw Error('RECEIPT_UNAVAILABLE');
     const headers = { Authorization: `Bearer ${this.env.WHATSAPP_ACCESS_TOKEN}` };
     const response = await fetch(
@@ -631,7 +647,7 @@ export class EnrollmentAgent {
       }
       chunks.push(value);
     }
-    return this.uploadReceipt(key, Buffer.concat(chunks), actor, eventId);
+    return this.uploadReceipt(key, Buffer.concat(chunks), actor, event.id);
   }
   async receipt(id: string) {
     const record = (

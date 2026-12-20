@@ -1,13 +1,44 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseCatalog } from './whatsapp-catalog.ts';
 import { newConversation, rememberUser } from './whatsapp-conversation.ts';
 import {
   salesSignal,
   salesReply,
+  SalesStore,
   issueSalesSession,
   verifySalesSession,
   type SalesOpportunity,
 } from './sales-agent.ts';
+
+test('the catalog supplies missing DOP quotes without replacing an agreed amount or guessing USD', async () => {
+  const catalog = parseCatalog(readFileSync(new URL('./test-fixtures/whatsapp-catalog.txt', import.meta.url), 'utf8'));
+  const sale = {
+    stage: 'payment_review', expected_amount: null,
+    contact_key: 'test-contact', updated_at: '2026-12-20T19:00:00+00:00',
+    profile: { course: 'Técnico u Oficial de Autorizaciones Médicas' },
+  } as SalesOpportunity;
+  let writes = 0;
+  let concurrentChange = false;
+  const store = new SalesStore();
+  store.request = async (path, method, body) => {
+    if (method !== 'PATCH') return [{ ...sale, expected_amount: 3100 }];
+    const filters = new URLSearchParams(path.split('?')[1]);
+    assert.equal(filters.get('expected_amount'), 'is.null');
+    assert.equal(filters.get('updated_at'), `eq.${sale.updated_at}`);
+    assert.equal(filters.get('stage'), 'neq.won');
+    writes++;
+    return concurrentChange ? [] : [{ ...sale, ...(body as object) }];
+  };
+  assert.equal((await store.applyCatalogQuote(sale, catalog)).expected_amount, 2500);
+  assert.equal((await store.applyCatalogQuote({ ...sale, expected_amount: 1800 }, catalog)).expected_amount, 1800);
+  assert.equal((await store.applyCatalogQuote({ ...sale, profile: { ...sale.profile, paymentCurrency: 'USD' } }, catalog)).expected_amount, null);
+  assert.equal((await store.applyCatalogQuote(sale, null)).expected_amount, null);
+  assert.equal(writes, 1);
+  concurrentChange = true;
+  assert.equal((await store.applyCatalogQuote(sale, catalog)).expected_amount, 3100);
+});
 
 test('sales separates price, instructions, reported transfers and refusal', () => {
   const conversation = newConversation();

@@ -1,3 +1,4 @@
+import { catalogDopAmount } from './catalog-pricing.ts';
 import type { CatalogCourse } from './whatsapp-catalog.ts';
 import { verifiedCourseTopics, type CourseFamily } from './community-course-topics.ts';
 
@@ -20,14 +21,8 @@ export type FlyerOffer = {
 
 const clean=(s:string)=>s.replace(/\s+/g,' ').trim().replace(/^(?:[-•*]\s*|\d+[.)]\s+)/,'').trim();
 function amountFromInvestment(text:string,kind:'inscripcion'|'mensualidad'):string|null {
-  const re=kind==='inscripcion'
-    ? /inscripci[oó]n\s*(?:de\s*)?[:-]?\s*RD\s*\$?\s*([\d.,]+)/i
-    : /mensualidad\s*(?:de\s*)?[:-]?\s*RD\s*\$?\s*([\d.,]+)/i;
-  const found=text.match(re);
-  if(!found)return null;
-  const digits=found[1].replace(/[.,](?=\d{3}(?:[.,]|$))/g,'').replace(',','.');
-  const value=Number(digits);
-  if(!Number.isFinite(value)||value<=0||value>=1_000_000)return null;
+  const value=catalogDopAmount(text,kind);
+  if(value===null)return null;
   return 'RD$'+new Intl.NumberFormat('en-US',{maximumFractionDigits:2,minimumFractionDigits:0}).format(value);
 }
 export function flyerOffer(course:CatalogCourse,date:string,variant=0):FlyerOffer {
