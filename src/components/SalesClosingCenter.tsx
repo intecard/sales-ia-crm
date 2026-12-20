@@ -356,6 +356,11 @@ export function SalesClosingCenter() {
               }}
             >
               <h4 className="font-semibold">Validar transferencia de inscripción</h4>
+              {opportunity.expected_amount === null && opportunity.profile.course && (
+                <button type="button" disabled={busy} className={buttonClass} onClick={() => void act('apply_catalog_quote')}>
+                  Usar el importe del catálogo en RD$
+                </button>
+              )}
               <PaymentReceiptSelector
                 key={opportunity.contact_key}
                 contactKey={opportunity.contact_key}

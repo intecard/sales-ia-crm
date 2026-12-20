@@ -13,7 +13,7 @@ const TAM_TITLE_ALIASES = new Set([
 ]);
 export const TAM_PROMO_URL = 'https://wa.me/18096435502?text=' + encodeURIComponent(TAM_PROMO_INTENT);
 const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const isTamTitle = (s: string) => TAM_TITLE_ALIASES.has(normalize(s).trim());
+export const isTamTitle = (s: string) => TAM_TITLE_ALIASES.has(normalize(s).trim().replace(/\s+/g, ' '));
 
 export const TAM_COMMERCIAL_GUIDE = [
   'GESTIÓN COMERCIAL DEL TÉCNICO EN AUTORIZACIONES MÉDICAS (NO MÁSTER)',

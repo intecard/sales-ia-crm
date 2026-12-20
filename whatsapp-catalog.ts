@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { catalogDopAmount } from './catalog-pricing.ts';
 import type { AwaitingField, Conversation } from './whatsapp-conversation.ts';
 
 export const CATALOG_URL = 'https://cldqyiyecxeagnzlylwr.supabase.co/storage/v1/object/public/knowledge-base/Catalogo_Academico_INTECA_2026.txt';
@@ -173,10 +174,15 @@ export function catalogReply(catalog: Catalog | null, conversation: Conversation
 export const unavailableCatalog = (): Answer => ({ reply: 'No puedo consultar el catálogo actualizado en este momento. Para confirmar cursos, horarios y precios, puedes escribir a intecaedu@gmail.com. Conservé los datos de nuestra conversación.', awaiting: '' });
 
 export function catalogPaymentReply(catalog: Catalog | null, conversation: Conversation, instructions: string): Answer {
-  const course = catalog && findCourses(catalog, conversation.facts.course || '')[0];
-  const price = course?.investment.match(/inscripci[oó]n\s+(RD\$[\d,.]+)/i)?.[1];
-  const payment = (catalog?.payments || instructions).replace(/RD\$\s*\[Monto\]/g, price || 'pendiente de confirmar').replace(/\[Nombre del curso\]/g, course?.title || 'curso elegido (confírmalo antes de transferir)');
-  const prefix = price ? `Inscripción de ${course!.title}: ${price}.\n\n` : 'Confirma el importe de inscripción y el cupo con INTECA antes de transferir.\n\n';
+  if (!catalog) return unavailableCatalog();
+  const courses = findCourses(catalog, conversation.facts.course || '');
+  if (courses.length !== 1) return { reply: '¿Para cuál curso necesitas las instrucciones de pago? Así puedo confirmar el importe de la inscripción.', awaiting: 'course' };
+  const course = courses[0];
+  const amount = catalogDopAmount(course.investment, 'inscripcion');
+  if (amount === null) return { reply: 'INTECA debe confirmar el importe de inscripción antes de que hagas una transferencia. Puedes consultarlo en intecaedu@gmail.com.', awaiting: '' };
+  const price = 'RD$' + new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount);
+  const payment = (catalog.payments || instructions).replace(/RD\$\s*\[Monto\]/g, price).replace(/\[Nombre del curso\]/g, () => course.title);
+  const prefix = `Inscripción de ${course.title}: ${price}.\n\n`;
   if (!payment.trim()) return { reply: 'El catálogo no incluye instrucciones de pago y no hay cuentas oficiales configuradas. Solicítalas a intecaedu@gmail.com antes de transferir.', awaiting: '' };
   return { reply: `${prefix}${payment.trim()}\n\nEnvía el comprobante por este chat${conversation.facts.fullName ? '' : ' con el nombre del participante'} para revisión. La transferencia y la matrícula quedan sujetas a validación.`, awaiting: '' };
 }

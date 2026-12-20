@@ -40,5 +40,10 @@ export async function approvedCommunityPhoto(
     record.kind !== p.kind
   )
     return null;
-  return readFile(resolve(root, 'assets', 'community-reserve', p.assetKey + '.jpg'));
+  try {
+    return await readFile(resolve(root, 'assets', 'community-reserve', p.assetKey + '.jpg'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
 }

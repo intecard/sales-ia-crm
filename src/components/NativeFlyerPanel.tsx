@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import {fetchSnapshot} from '../lib/snapshot-subscription';
 
 const base='/api/advertising/community/photos/local';
-type Engine={enabled:boolean;paired:boolean;connected:boolean;recent:Array<{state:string;scheduled_at:string;error_code:string|null}>};
+type Engine={enabled:boolean;paired:boolean;connected:boolean;lastSeen?:string|null;recent:Array<{state:string;scheduled_at:string;error_code:string|null}>};
 const states:Record<string,string>={rendering:'Generando foto',uploading:'Armando flyer',ready:'Foto lista',failed:'Foto no disponible'};
 export function NativeFlyerPanel(){
  const [engine,setEngine]=useState<Engine|null>(null);
@@ -37,6 +37,10 @@ export function NativeFlyerPanel(){
    <span className="rounded-full bg-slate-800 px-3 py-1 text-cyan-200">{status}</span>
   </div>
   <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El motor prepara una foto por flyer, reel o video estándar. Si una pieza no tiene foto lista, espera dentro de su horario sin usar iconos.</p>
+  {engine?.paired && !engine.connected && <p role="status" className="text-amber-200">
+   {engine.lastSeen ? `Última conexión del generador: ${new Date(engine.lastSeen).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' })}. ` : ''}
+   Abre el generador en el equipo ya enlazado para reanudar la preparación de fotos.
+  </p>}
   <div className="flex flex-wrap gap-2">
    <a href={base+'/download'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar generador</a>
    <button type="button" onClick={()=>void action('pair')} disabled={busy||!engine}

@@ -202,7 +202,9 @@ export class CommunityManager {
       await this.store.request(`crm_community_jobs?state=in.(preparing,executing)&or=(result->>phase.is.null,result->>phase.neq.instagram_processing)&updated_at=lt.${encodeURIComponent(new Date(Date.now()-10*60_000).toISOString())}`,'PATCH',{state:'review_required',last_error:'CM_INTERRUPTED_REVIEW',updated_at:new Date().toISOString()});
       await this.resumeInstagramJobs(settings).catch(()=>{});
       const now=new Date().toISOString();
-      const rows:CommunityJob[]=await this.store.request(`crm_community_jobs?state=eq.queued&scheduled_at=lte.${encodeURIComponent(now)}&order=scheduled_at.asc&limit=12`);
+      // Pending photos go after untried pieces. Include a full day's cross-channel schedule
+      // so a photo batch waiting for the local worker cannot starve ready material.
+      const rows:CommunityJob[]=await this.store.request(`crm_community_jobs?state=eq.queued&scheduled_at=lte.${encodeURIComponent(now)}&order=last_error.asc.nullsfirst,scheduled_at.asc,id.asc&limit=64`);
       for(const row of rows){
         let phase='validate';
         // For a daily flyer, preserve the opportunity to publish later on the SAME
@@ -271,6 +273,7 @@ export class CommunityManager {
             const native=await this.nativeFlyers?.media(publication,row.scheduled_at);
             if(brandedMediaMatches(publication,native))readyMedia=native??null;
           }
+          if (!readyMedia && !videoPhoto && (publication.kind === 'flyer' || video)) phase = 'photo';
           const backupPhoto = !readyMedia && !videoPhoto && (publication.kind === 'flyer' || video)
             ? await approvedCommunityPhoto(publication, rdDay(new Date(row.scheduled_at)))
             : null;
