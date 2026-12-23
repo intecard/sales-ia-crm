@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { courseFamily, type CourseFamily } from './community-course-topics.ts';
 import type { CommunityPayload } from './community-plan.ts';
 
 const tam = 'Técnico en Oficial de Autorizaciones Médicas';
@@ -42,6 +43,90 @@ export async function approvedCommunityPhoto(
     return null;
   try {
     return await readFile(resolve(root, 'assets', 'community-reserve', p.assetKey + '.jpg'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// These scenes are institutional marketing assets, not portraits of students or
+// testimonials. Keep every image mapped to the field it actually depicts.
+const office = 'public/creative/call-center.webp';
+const nursing = 'public/creative/nursing.webp';
+const pharmacy = 'public/creative/pharmacy.webp';
+const oldPhoto = (id: string) => 'assets/community-reserve/' + id + '.jpg';
+const backup = (name: string) => 'assets/community-reserve/rolling/' + name + '.jpg';
+const support = [
+  backup('patient-1'), backup('patient-2'),
+  oldPhoto('05f75723d8f74b123396c4a48e4f6d8a'), office,
+];
+const administration = [
+  backup('authorizations-1'), backup('authorizations-2'), backup('authorizations-3'),
+  backup('authorizations-4'), oldPhoto('17a152cf1de26ada5161673eb3d65753'),
+  oldPhoto('cde4a9a0dbb349e9817b7bbe65905d7b'), office,
+];
+const promotion = [
+  backup('promotion-1'), backup('promotion-2'),
+  oldPhoto('1f19e3ef7f5b946d9828e41a1841af8b'),
+  oldPhoto('3d7f1ca6e7a31ecd5f1b4f72c76df237'),
+];
+const archive: Partial<Record<CourseFamily, readonly string[]>> = {
+  authorizations: administration,
+  master_authorizations: administration,
+  precertification: [backup('precertification-1'), backup('precertification-2'), administration[2], office],
+  patient_service: support,
+  health_promoter: promotion,
+  health_insurance_promoter: [
+    oldPhoto('4fd66196c1b8bc56489f786310fd4a53'),
+    oldPhoto('0a0a077d1474c784365491e805f07957'),
+    oldPhoto('3a500aa3daf1a146e526347a7126aa3c'), support[0], office,
+  ],
+  nursing: [backup('nursing-1'), nursing],
+  pharmacology: [backup('pharmacology-1'), pharmacy],
+  pharmacy: [backup('pharmacy-1'), pharmacy],
+  medical_billing: [backup('billing-1'), administration[1], office],
+};
+
+export function rollingCommunityPhotoPath(
+  p: CommunityPayload, localDay: string, slot: string,
+): string | null {
+  if (p.editorialDate !== localDay || !/^\d{4}-\d{2}-\d{2}$/.test(localDay)) return null;
+  if (!/^[0-9a-f]{32}$/.test(p.assetKey)) return null;
+  const parts = slot.split(':');
+  const format = p.kind;
+  if (parts[0] !== 'v6' || parts[1] !== localDay || parts[2] !== format ||
+    parts.at(-1) !== 'editorial-v8' || !/^[0-7]$/.test(parts[3])) return null;
+  const family = courseFamily(p.courseTitle);
+  const pool = archive[family];
+  if (!pool?.length) return null;
+  const day = Math.floor(Date.parse(localDay + 'T00:00:00Z') / 86_400_000);
+  if (!Number.isFinite(day)) return null;
+  const variant = Number(parts[3]);
+  let position: number;
+  if (format === 'flyer' && variant <= 1) {
+    // A smaller catalog can use Autorizaciones for both of its blocks.
+    position = family === 'authorizations' && variant === 1 ? 6 : 0;
+  } else if (format === 'promo_video' && variant === 0) {
+    position = 1;
+  } else if (format === 'short') {
+    if (variant < 4 && family !== 'authorizations') return null;
+    // Keep each flyer, YouTube video and Reel on a distinct scene even when
+    // a course appears in both halves of the day.
+    position = variant < 4 ? 2 + variant
+      : family === 'authorizations' ? 7 + variant - 4 : 2 + variant - 4;
+  } else return null;
+  // When the archive is small, keep the remaining posts available for fresh
+  // photos rather than running the same scene twice for that course in a day.
+  return position < pool.length ? pool[(day + position) % pool.length] : null;
+}
+
+export async function rollingCommunityPhoto(
+  p: CommunityPayload, localDay: string, slot: string, root = process.cwd(),
+) {
+  const file = rollingCommunityPhotoPath(p, localDay, slot);
+  if (!file) return null;
+  try {
+    return await readFile(resolve(root, file));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;

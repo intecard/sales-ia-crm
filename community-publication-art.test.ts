@@ -3,8 +3,8 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import sharp from 'sharp';
 import {openingReelText,publicationSvg} from './community-publication-art.ts';
-import {approvedCommunityPhoto} from './community-reserve-photos.ts';
-import {makeContent} from './community-plan.ts';
+import {approvedCommunityPhoto,rollingCommunityPhoto,rollingCommunityPhotoPath} from './community-reserve-photos.ts';
+import {makeContent,planMonth} from './community-plan.ts';
 import {flyerOffer} from './community-flyer-offer.ts';
 import {parseCatalog} from './whatsapp-catalog.ts';
 import {CommunityPublisher,targetsNonFollowersFirst} from './community-publisher.ts';
@@ -146,4 +146,36 @@ test('only one scheduled reel enters the Instagram trial; its brand, offer and o
  const timeout=new CommunityPublisher({} as never,env,async()=>{uncertain++;throw new Error('temporary transport');});
  await assert.rejects(timeout.publish('instagram',p,url,async()=>{}),/temporary transport/);
  assert.equal(uncertain,1);
+});
+
+test('the recurring calendar has a same-course reserve after Dec 19, including a photo for daily YouTube', async () => {
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ for (const date of ['2026-12-23','2026-12-24','2027-01-01']) {
+   const jobs=planMonth(catalog,date).filter(j=>j.payload.editorialDate===date);
+   const unique=[...new Map(jobs.map(j=>[j.payload.assetKey,j])).values()];
+   const paths=new Map<string,Set<string>>();
+   for(const job of unique) {
+     const path=rollingCommunityPhotoPath(job.payload,date,job.slot);
+     if (!path) continue;
+     const perCourse=paths.get(job.payload.courseTitle)??new Set();
+     assert.ok(!perCourse.has(path), `Repeat on ${date}: ${job.payload.courseTitle}`);
+     perCourse.add(path);
+     paths.set(job.payload.courseTitle,perCourse);
+     assert.ok(await rollingCommunityPhoto(job.payload,date,job.slot));
+   }
+   const morning=jobs.find(j=>j.payload.kind==='flyer'&&j.payload.editorialSlot==='morning')!;
+   const youtube=jobs.find(j=>j.payload.kind==='promo_video')!;
+   assert.ok(await rollingCommunityPhoto(morning.payload,date,morning.slot));
+   assert.ok(await rollingCommunityPhoto(youtube.payload,date,youtube.slot));
+   assert.equal(await rollingCommunityPhoto(morning.payload,'2026-12-19',morning.slot),null);
+   assert.equal(rollingCommunityPhotoPath({...morning.payload,courseTitle:'Programa sin fotos'},date,morning.slot),null);
+   assert.equal(rollingCommunityPhotoPath(morning.payload,date,morning.slot.replace(':flyer:',':avatar_video:')),null);
+ }
+ const course=catalog.courses.find(c=>c.title.endsWith('Autorizaciones Médicas'))!;
+ const a=makeContent(course,catalog,'2026-12-31','flyer',0);
+ const b=makeContent(course,catalog,'2027-01-01','flyer',0);
+ assert.notEqual(
+   rollingCommunityPhotoPath(a,'2026-12-31','v6:2026-12-31:flyer:0:facebook:hash:editorial-v8'),
+   rollingCommunityPhotoPath(b,'2027-01-01','v6:2027-01-01:flyer:0:facebook:hash:editorial-v8'),
+ );
 });
