@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import sharp from 'sharp';
+import {renderCommunityVideo} from './community-media.ts';
 import {openingReelText,publicationSvg} from './community-publication-art.ts';
 import {approvedCommunityPhoto,rollingCommunityPhoto,rollingCommunityPhotoPath} from './community-reserve-photos.ts';
 import {makeContent,planMonth} from './community-plan.ts';
@@ -161,7 +162,13 @@ test('the recurring calendar has a same-course reserve after Dec 19, including a
      assert.ok(!perCourse.has(path), `Repeat on ${date}: ${job.payload.courseTitle}`);
      perCourse.add(path);
      paths.set(job.payload.courseTitle,perCourse);
-     assert.ok(await rollingCommunityPhoto(job.payload,date,job.slot));
+     const photo=await rollingCommunityPhoto(job.payload,date,job.slot);
+     assert.ok(photo);
+     if (job.payload.kind==='short'||job.payload.kind==='promo_video') {
+       const info=await sharp(photo).metadata();
+       assert.equal(info.format,'jpeg');
+       assert.ok(info.width>=640&&info.height>=360);
+     }
    }
    const morning=jobs.find(j=>j.payload.kind==='flyer'&&j.payload.editorialSlot==='morning')!;
    const youtube=jobs.find(j=>j.payload.kind==='promo_video')!;
@@ -178,4 +185,16 @@ test('the recurring calendar has a same-course reserve after Dec 19, including a
    rollingCommunityPhotoPath(a,'2026-12-31','v6:2026-12-31:flyer:0:facebook:hash:editorial-v8'),
    rollingCommunityPhotoPath(b,'2027-01-01','v6:2027-01-01:flyer:0:facebook:hash:editorial-v8'),
  );
+});
+
+test('a compact reserve photo is accepted by the real Reel renderer',async()=>{
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const date='2026-12-23';
+ const job=planMonth(catalog,date).find(j=>j.payload.kind==='short'&&j.slot.startsWith('v6:'+date+':short:1:'))!;
+ const course=catalog.courses.find(c=>c.title===job.payload.courseTitle)!;
+ const payload={...job.payload,flyerOffer:flyerOffer(course,date)};
+ const photo=await rollingCommunityPhoto(payload,date,job.slot);
+ assert.ok(photo);
+ const video=await renderCommunityVideo(payload,photo);
+ assert.equal(video.subarray(4,8).toString(),'ftyp');
 });

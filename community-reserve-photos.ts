@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import sharp from 'sharp';
 import { courseFamily, type CourseFamily } from './community-course-topics.ts';
 import type { CommunityPayload } from './community-plan.ts';
 
@@ -126,7 +127,14 @@ export async function rollingCommunityPhoto(
   const file = rollingCommunityPhotoPath(p, localDay, slot);
   if (!file) return null;
   try {
-    return await readFile(resolve(root, file));
+    const photo = await readFile(resolve(root, file));
+    if (p.kind === 'short' || p.kind === 'promo_video') {
+      // The trusted archive includes compact JPEG and WebP originals. The
+      // normal video renderer still requires a photograph at least 640×360.
+      return await sharp(photo, {limitInputPixels: 4_000_000})
+        .rotate().resize(960, 520, {fit: 'cover'}).jpeg({quality: 90}).toBuffer();
+    }
+    return photo;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
