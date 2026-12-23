@@ -198,3 +198,36 @@ test('a compact reserve photo is accepted by the real Reel renderer',async()=>{
  const video=await renderCommunityVideo(payload,photo);
  assert.equal(video.subarray(4,8).toString(),'ftyp');
 });
+
+
+test('all eight daily Reels have distinct reserve scenes across INTECA’s active courses',async()=>{
+ const fixture=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const morning=fixture.courses.find(c=>c.title==='Técnico en Oficial de Autorizaciones Médicas')!;
+ const currentAfternoonCourses=[
+   'Técnico en Atención al Usuario y al Paciente',
+   'Técnico en Promoción de Salud',
+   'Técnico en Promoción de Seguros',
+   'Técnico en Precertificaciones Médicas',
+   'Farmacología Aplicada para Visitadores Médicos',
+   'Auxiliar de Enfermería',
+   'Máster en Oficial de Autorizaciones Médicas',
+ ];
+ const date='2026-12-23';
+ for(const title of currentAfternoonCourses) {
+   const catalog={...fixture,courses:[morning,{...morning,title,text:title}]};
+   const plan=planMonth(catalog,date).filter(j=>j.payload.editorialDate===date);
+   const reels=plan.filter(j=>j.payload.kind==='short');
+   for(const channel of ['facebook','instagram']) assert.equal(reels.filter(j=>j.channel===channel).length,8);
+   assert.equal(reels.filter(j=>j.payload.courseTitle===title).length,8);
+   const unique=[...new Map(plan.filter(j=>j.payload.kind!=='avatar_video').map(j=>[j.payload.assetKey,j])).values()];
+   assert.equal(unique.length,11);
+   const photos=new Set<string>();
+   for(const job of unique) {
+     const file=rollingCommunityPhotoPath(job.payload,date,job.slot);
+     assert.ok(file, `Reserve missing for ${title}, ${job.slot}`);
+     assert.ok(readFileSync(file).length>0);
+     photos.add(file);
+   }
+   assert.equal(photos.size,11,`Repeated photo for the morning and afternoon slots with ${title}`);
+ }
+});

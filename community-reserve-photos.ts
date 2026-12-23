@@ -59,7 +59,8 @@ const oldPhoto = (id: string) => 'assets/community-reserve/' + id + '.jpg';
 const backup = (name: string) => 'assets/community-reserve/rolling/' + name + '.jpg';
 const support = [
   backup('patient-1'), backup('patient-2'),
-  oldPhoto('05f75723d8f74b123396c4a48e4f6d8a'), office,
+  backup('patient-3'), backup('patient-4'), backup('patient-5'),
+  oldPhoto('05f75723d8f74b123396c4a48e4f6d8a'),
 ];
 const administration = [
   backup('authorizations-1'), backup('authorizations-2'), backup('authorizations-3'),
@@ -67,23 +68,27 @@ const administration = [
   oldPhoto('cde4a9a0dbb349e9817b7bbe65905d7b'), office,
 ];
 const promotion = [
-  backup('promotion-1'), backup('promotion-2'),
+  backup('promotion-1'), backup('promotion-2'), backup('promotion-3'), backup('promotion-4'),
   oldPhoto('1f19e3ef7f5b946d9828e41a1841af8b'),
   oldPhoto('3d7f1ca6e7a31ecd5f1b4f72c76df237'),
 ];
+const series = (name: string, first: number, last: number) =>
+  Array.from({length: last - first + 1}, (_, index) => backup(name + '-' + (first + index)));
+
 const archive: Partial<Record<CourseFamily, readonly string[]>> = {
   authorizations: administration,
-  master_authorizations: administration,
-  precertification: [backup('precertification-1'), backup('precertification-2'), administration[2], office],
+  master_authorizations: series('master', 1, 6),
+  precertification: series('precertification', 1, 6),
   patient_service: support,
   health_promoter: promotion,
   health_insurance_promoter: [
     oldPhoto('4fd66196c1b8bc56489f786310fd4a53'),
     oldPhoto('0a0a077d1474c784365491e805f07957'),
-    oldPhoto('3a500aa3daf1a146e526347a7126aa3c'), support[0], office,
+    oldPhoto('3a500aa3daf1a146e526347a7126aa3c'),
+    oldPhoto('3d7f1ca6e7a31ecd5f1b4f72c76df237'), ...series('insurance', 1, 2),
   ],
-  nursing: [backup('nursing-1'), nursing],
-  pharmacology: [backup('pharmacology-1'), pharmacy],
+  nursing: [...series('nursing', 1, 5), nursing],
+  pharmacology: [...series('pharmacology', 1, 5), pharmacy],
   pharmacy: [backup('pharmacy-1'), pharmacy],
   medical_billing: [backup('billing-1'), administration[1], office],
 };
