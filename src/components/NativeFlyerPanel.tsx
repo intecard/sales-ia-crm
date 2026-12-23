@@ -36,13 +36,13 @@ export function NativeFlyerPanel(){
    <p className="font-semibold">Generador local de fotos</p>
    <span className="rounded-full bg-slate-800 px-3 py-1 text-cyan-200">{status}</span>
   </div>
-  <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El motor prepara una foto por flyer, reel o video estándar. Si una pieza no tiene foto lista, espera dentro de su horario sin usar iconos.</p>
+  <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El motor prepara una foto por flyer, reel o video estándar. El CRM toma esa foto, crea el flyer o reel con el logo y lo publica automáticamente dentro de su horario.</p>
   {engine?.paired && !engine.connected && <p role="status" className="text-amber-200">
    {engine.lastSeen ? `Última conexión del generador: ${new Date(engine.lastSeen).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' })}. ` : ''}
-   Abre el generador en el equipo ya enlazado para reanudar la preparación de fotos.
+   Abre el generador en la PC enlazada. Mientras no haya una foto nueva, las publicaciones pendientes esperan.
   </p>}
   <div className="flex flex-wrap gap-2">
-   <a href={base+'/download'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar generador</a>
+   <a href={base+'/download/windows'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar para Windows (disco D:)</a>
    <button type="button" onClick={()=>void action('pair')} disabled={busy||!engine}
     className="rounded bg-cyan-700 px-3 py-2 text-white disabled:opacity-50">{engine?.paired?'Crear un nuevo código':'Crear código de enlace'}</button>
    {engine?.paired&&<button type="button" onClick={()=>void action('disconnect')} disabled={busy}
@@ -57,10 +57,9 @@ export function NativeFlyerPanel(){
    <summary className="cursor-pointer text-cyan-200">Instalar en Windows 64 bits</summary>
    <ol className="mt-2 list-decimal space-y-1 pl-5">
     <li>Instala Python 3.10 o superior si el equipo aún no lo tiene.</li>
-    <li>Descarga el generador y abre PowerShell en la carpeta de la descarga.</li>
-    <li>Ejecuta <code>py -3 .\inteca_fotos.py --install --pair</code>. La primera instalación descarga el modelo (unos 7 GB).</li>
-    <li>Para instalar el motor y conservar las fotos en D:, añade <code>{'--data-dir "D:\\INTECA_Fotos"'}</code> a ese comando y también al volver a iniciar el generador.</li>
-    <li>Pega el código de enlace y deja la ventana abierta para preparar próximas publicaciones.</li>
+    <li>Descomprime el ZIP y abre <strong>Instalar-INTECA-Fotos.cmd</strong>. Descarga el modelo ligero (unos 1,6 GB) en D:.</li>
+    <li>El instalador usa el enlace anterior. Si no lo encuentra, pega el código en la ventana que se abre.</li>
+    <li>Deja el disco D: conectado y la PC sin suspender. El generador inicia al entrar a Windows y el CRM prepara sus propias publicaciones.</li>
    </ol>
   </details>
   {notice&&<p role="status" className="text-cyan-200">{notice}</p>}
