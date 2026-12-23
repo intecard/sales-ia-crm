@@ -1,4 +1,4 @@
-import { approvedCommunityPhoto } from './community-reserve-photos.ts';
+import { approvedCommunityPhoto, rollingCommunityPhoto } from './community-reserve-photos.ts';
 import { renderINTECAFlyer } from './community-flyer-renderer.ts';
 import {brandedMediaKey, brandedMediaMatches, publicationVideo} from './community-publication-assets.ts';
 import {diversifyPlan} from './community-editorial-history.ts';
@@ -67,7 +67,7 @@ export class CommunityManager {
       totalCatalogCourses:catalog?.courses.length||0,
       scope:'org_inteca_main',
       capabilities:{
-        flyers:'Logo oficial, imagen del curso, nombre completo, inscripción y mensualidad visibles. Cada flyer espera una foto original del generador local. No se publica una ilustración en su lugar.',
+        flyers:'Logo oficial, imagen del curso, nombre completo, inscripción y mensualidad visibles. Usa la foto del generador local o una fotografía de la biblioteca de INTECA si la primera no está disponible.',
         verticalVideo:'Hasta 8 reels diarios por red, con fotografía original y logo de INTECA. Un reel diario de Instagram prueba primero con no seguidores; Meta decide si amplía su distribución.',
         stories:'Calendario continuo sin caducidad: 1 post, 1 imagen y 8 reels al día en Facebook e Instagram; 1 video estándar en YouTube y 1 guion de INTEQUITO a las 21:00, pendiente de producción profesional',
         longVideo:'1 MP4 fotográfico diario en YouTube mediante renderizado local, y una segunda cita diaria para INTEQUITO hablando; el segundo video no se publica mientras no exista avatar, voz, derechos y presupuesto aprobado',
@@ -274,8 +274,11 @@ export class CommunityManager {
             if(brandedMediaMatches(publication,native))readyMedia=native??null;
           }
           if (!readyMedia && !videoPhoto && (publication.kind === 'flyer' || video)) phase = 'photo';
+          const photoDay = rdDay(new Date(row.scheduled_at));
           const backupPhoto = !readyMedia && !videoPhoto && (publication.kind === 'flyer' || video)
-            ? await approvedCommunityPhoto(publication, rdDay(new Date(row.scheduled_at)))
+            ? await approvedCommunityPhoto(publication, photoDay)
+              ?? (Date.now() - Date.parse(row.scheduled_at) >= 5 * 60_000
+                ? await rollingCommunityPhoto(publication, photoDay, row.slot) : null)
             : null;
           if((publication.kind==='flyer'||video)&&!readyMedia&&!videoPhoto&&!backupPhoto){
             if(row.last_error!=='CM_PHOTO_PENDING')await this.store.request(
@@ -303,6 +306,9 @@ export class CommunityManager {
                 : await renderCommunityImage(publication);
             phase='storage';
             mediaUrl=await storeCommunityAsset(brandedMediaKey(publication),bytes,video);
+            if (backupPhoto) console.info('community_reserve_photo_used', JSON.stringify({
+              jobId: row.id, channel: row.channel, course: courseFamily(publication.courseTitle),
+            }));
           }
           if(mediaUrl!==row.media_url)await this.update(row.id,{media_url:mediaUrl});
           const active=await this.settings();if(!active.enabled||sha(active.destinations)!==sha(settings.destinations))throw Error('CM_PAUSED');
