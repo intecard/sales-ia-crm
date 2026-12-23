@@ -1,5 +1,7 @@
 """INTECA's local flyer renderer. Python 3.10+, stdlib only."""
 import argparse
+import contextlib
+import ctypes
 import datetime as dt
 import getpass
 import hashlib
@@ -19,13 +21,16 @@ import zipfile
 
 ORIGIN = "https://sales.ia.crm.inteca.com.do/api/local-flyer/worker"
 ROOT = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "INTECA-Fotos"
-CHECKPOINT = "sd_xl_base_1.0.safetensors"
-MODEL_URL = ("https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/"
-             f"462165984030d82259a11f4367a4eed129e94a7b/{CHECKPOINT}")
-MODEL_HASH = "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
+CHECKPOINT = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf"
+MODEL_URL = ("https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/"
+             f"031b5f5df991f511b3f5fa8fed6d99048ababb69/{CHECKPOINT}?download=true")
+MODEL_HASH = "b8944e9fe0b69b36ae1b5bb0185b3a7b8ef14347fe0fa9af6c64c4829022261f"
+MODEL_BYTES = 1_566_768_416
+GIB = 1024 ** 3
+RUNTIME_DIR = "runtime-addada6"
 RUNTIME_URL = ("https://github.com/leejet/stable-diffusion.cpp/releases/download/"
-               "master-1141-e637c7b/sd-master-e637c7b-bin-win-cpu-x64.zip")
-RUNTIME_HASH = "dae8a190227736d987486ab7d7697616ad1dea872f758e5ca550ad7e6692311c"
+               "master-1288-addada6/sd-master-addada6-bin-win-cpu-x64.zip")
+RUNTIME_HASH = "1b4df16a19a3ad21e327b58f4ef087cde297f7928835be262f0dde601d6bc1f9"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -67,8 +72,19 @@ def download(url, path, sha):
             append = offset and upstream.status == 206 and expected.startswith(f"bytes {offset}-")
             if upstream.status == 206 and not append:
                 raise ValueError("El servidor devolvió un tramo de descarga inesperado.")
+            remaining = int(upstream.headers.get("Content-Length", "0"))
+            copied = 0
+            next_notice = 128 * 1024**2
             with open(part, "ab" if append else "wb") as stream:
-                shutil.copyfileobj(upstream, stream, 1024 * 1024)
+                for chunk in iter(lambda: upstream.read(1024 * 1024), b""):
+                    stream.write(chunk)
+                    copied += len(chunk)
+                    if copied >= next_notice:
+                        prefix = offset if append else 0
+                        print(f"Descargado: {(prefix+copied)//1024**2} MB.", flush=True)
+                        next_notice += 128 * 1024**2
+            if remaining and copied != remaining:
+                raise OSError("La descarga se interrumpió. Vuelve a abrir el instalador para continuarla.")
     except urllib.error.HTTPError as exc:
         if exc.code != 416 or not offset:
             raise
@@ -82,7 +98,7 @@ def install_windows(data_dir):
     if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise ValueError("El instalador automático es para Windows 64 bits x86. En otro sistema usa --bin y --model.")
     data_dir.mkdir(parents=True, exist_ok=True)
-    engine = data_dir / "runtime"
+    engine = data_dir / RUNTIME_DIR
     binary = next(engine.rglob("sd-cli.exe"), None)
     if binary is None:
         archive = data_dir / "motor.zip"
@@ -100,8 +116,8 @@ def install_windows(data_dir):
     model = data_dir / CHECKPOINT
     partial = model.with_suffix(model.suffix + ".download")
     existing = partial.stat().st_size if partial.exists() else 0
-    if not model.exists() and shutil.disk_usage(data_dir).free + existing < 8 * 1024**3:
-        raise ValueError("Se requieren 8 GB libres para descargar el modelo.")
+    if not model.exists() and shutil.disk_usage(data_dir).free + existing < 3 * GIB:
+        raise ValueError("Deja al menos 3 GB libres en el disco de trabajo.")
     download(MODEL_URL, model, MODEL_HASH)
     return binary, model
 
@@ -113,23 +129,47 @@ def load_token():
         token = path.read_text(encoding="ascii").strip()
         if TOKEN_PATTERN.fullmatch(token):
             return token
-    except FileNotFoundError:
+    except (FileNotFoundError, UnicodeError):
         pass
     return None
 
 
+def enter_code():
+    if os.name == "nt":
+        try:
+            import tkinter as tk
+            from tkinter import simpledialog
+        except ImportError:
+            pass
+        else:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                return simpledialog.askstring(
+                    "Enlazar fotos de INTECA",
+                    "Pega con Ctrl+V el código privado del panel Generador local de fotos.\n"
+                    "Podrás verlo antes de aceptar. No lo compartas por chat.",
+                    parent=root,
+                ) or ""
+            finally:
+                root.destroy()
+    return getpass.getpass("Pega el código privado de la sección Fotos del CRM: ")
+
+
 def save_token():
     ROOT.mkdir(parents=True, exist_ok=True)
-    token = getpass.getpass("Pega el código privado de la sección Fotos del CRM: ").strip()
+    token = enter_code().strip()
     if not TOKEN_PATTERN.fullmatch(token):
         raise ValueError("Código de enlace inválido.")
     file = ROOT / "worker.key"
     # The file is in the current user's private app-data folder on Windows.
-    if file.exists():
-        file.unlink()
-    fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as stream:
-        stream.write(token)
+    fd, pending = tempfile.mkstemp(dir=ROOT, prefix="enlace-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            stream.write(token)
+        os.replace(pending, file)
+    finally:
+        Path(pending).unlink(missing_ok=True)
     return token
 
 
@@ -138,9 +178,12 @@ def photo_command(binary, model, prompt, people, seed, output, threads):
                 "collage, medical records, blurry, distorted, deformed hands")
     if not people:
         negative += ", people, person, face, silhouette, human figure"
-    return [str(binary), "-m", str(model), "-p", prompt, "-n", negative, "-W", "896", "-H", "512",
-            "--steps", "20", "--sampling-method", "euler", "--cfg-scale", "6",
-            "-s", str(seed), "-t", str(threads), "-o", str(output)]
+    compact = model.suffix.lower() == ".gguf"
+    width, height, steps = ("640", "384", "14") if compact else ("896", "512", "20")
+    return [str(binary), "-m", str(model), "-p", prompt, "-n", negative, "-W", width, "-H", height,
+            "--steps", steps, "--sampling-method", "euler", "--cfg-scale", "6",
+            "-s", str(seed), "-t", str(threads), "-o", str(output),
+            "--mmap", "--batched-cfg", "off", "--vae-tiling"]
 
 
 def generate(binary, model, prompt, people, seed, output, threads, deadline):
@@ -154,6 +197,84 @@ def generate(binary, model, prompt, people, seed, output, threads, deadline):
     with output.open("rb") as stream:
         if stream.read(8) != PNG:
             raise ValueError("El motor no creó un PNG válido.")
+
+
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+        (key, ctypes.c_uint64) for key in ("total_phys", "available_phys", "total_commit",
+                                           "available_commit", "total_virtual", "available_virtual", "extended")]
+
+
+def wait_for_memory(model):
+    if os.name != "nt":
+        return
+    limit = 2 * GIB if model.suffix.lower() == ".gguf" else 5 * GIB
+    stats = MemoryStatus()
+    stats.length = ctypes.sizeof(stats)
+    measure = ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx
+    measure.argtypes = (ctypes.POINTER(MemoryStatus),)
+    measure.restype = ctypes.c_int
+    while True:
+        if not measure(ctypes.byref(stats)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if stats.available_phys >= limit and stats.available_commit >= limit + GIB // 2:
+            return
+        print(f"RAM libre: {stats.available_phys/GIB:.1f} GB. Cierra aplicaciones pesadas; "
+              "el generador esperará y volverá a intentarlo. No tomó trabajos del CRM.", flush=True)
+        time.sleep(45)
+
+
+@contextlib.contextmanager
+def single_instance(data_dir):
+    if os.name != "nt":
+        yield
+        return
+    import msvcrt
+    with (data_dir / "generador.lock").open("a+b") as handle:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            raise ValueError("El generador ya está abierto en este equipo.") from error
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def configure_storage(data_dir):
+    scratch = data_dir / "Temporal"
+    photos = data_dir / "Fotos"
+    for folder in (scratch, photos):
+        if not folder.resolve().is_relative_to(data_dir):
+            raise ValueError("Las fotos y los temporales deben estar en la carpeta del generador.")
+        folder.mkdir(parents=True, exist_ok=True)
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        os.environ[name] = str(scratch)
+    tempfile.tempdir = str(scratch)
+    return photos
+
+
+def start_on_logon(data_dir):
+    folder = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
+    launcher = data_dir / "Iniciar-INTECA-Fotos.cmd"
+    if not launcher.is_file() or any(c in str(launcher) for c in '%"\r\n'):
+        raise ValueError("No se encontró el iniciador de Windows en la carpeta instalada.")
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "INTECA-Fotos.cmd").open("w", encoding="utf-8", newline="") as script:
+        script.write('@echo off\r\nchcp 65001 >nul\r\n'
+                     f'if exist "{launcher}" call "{launcher}" --automatico\r\n')
+
+
+def smoke_test(binary, model, photos, threads):
+    wait_for_memory(model)
+    preview = photos / "Prueba-Generador.png"
+    print("Probando el motor en esta computadora. La prueba no publica nada.", flush=True)
+    generate(binary, model, "Realistic documentary photograph of an empty modern Dominican "
+             "health administration office, orderly workstations and daylight, no people", False, 4242,
+             preview, threads, time.time() + 29 * 60)
+    print(f"Prueba local aprobada. Foto guardada en {preview}", flush=True)
 
 
 def handle(job, token, binary, model, threads, photos=None):
@@ -175,6 +296,7 @@ def handle(job, token, binary, model, threads, photos=None):
         if error:
             api(token, "/failure", {"asset": asset, "lease": lease, "error": error})
             print("El CRM registró:", error, flush=True)
+            return False
         else:
             api(token, "/upload", output.read_bytes(),
                 {"Content-Type": "image/png", "X-INTECA-Asset": asset, "X-INTECA-Lease": lease})
@@ -184,6 +306,7 @@ def handle(job, token, binary, model, threads, photos=None):
                 print(f"Foto recibida por el CRM y guardada en: {destination}", flush=True)
             else:
                 print("Foto recibida por el CRM.", flush=True)
+            return True
 
 
 def main():
@@ -192,35 +315,53 @@ def main():
     cli.add_argument("--pair", action="store_true", help="Guardar un nuevo código del CRM.")
     cli.add_argument("--data-dir", type=Path, help="Carpeta para el modelo, el motor y las fotos que acepte el CRM.")
     cli.add_argument("--bin", type=Path, help="Usar una compilación local de sd-cli (Linux/macOS/Windows).")
-    cli.add_argument("--model", type=Path, help="Ruta local al modelo SDXL en formato safetensors.")
-    cli.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    cli.add_argument("--model", type=Path, help="Ruta local a un modelo compatible con stable-diffusion.cpp.")
+    cli.add_argument("--threads", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)))
     cli.add_argument("--preview", type=Path, help="Generar una muestra local sin conectar al CRM.")
+    cli.add_argument("--start-on-logon", action="store_true", help="Iniciar automáticamente al entrar a Windows.")
+    cli.add_argument("--unattended", action="store_true", help="Usar solo el enlace guardado, sin diálogos.")
     args = cli.parse_args()
     data_dir = args.data_dir.resolve() if args.data_dir else ROOT
-    if args.install:
-        install_windows(data_dir)
-    binary = args.bin or next((data_dir / "runtime").rglob("sd-cli.exe"), None)
-    model = args.model or data_dir / CHECKPOINT
-    if not binary or not binary.is_file() or not model.is_file():
-        cli.error("Primero usa --install en Windows, o indica --bin y --model.")
-    binary, model = binary.resolve(), model.resolve()
-    photos = data_dir / "Fotos" if args.data_dir else None
-    if photos is not None:
-        photos.mkdir(parents=True, exist_ok=True)
-    if args.preview:
-        output = args.preview if photos is None or args.preview.is_absolute() else photos / args.preview
-        generate(binary, model, "Photorealistic architectural photograph of an empty Dominican office "
-                 "with rows of call center headsets and daylight, no people", False, 4242,
-                 output, args.threads, time.time()+1800)
-        print(f"Muestra generada: {output}")
-        return
-    token = save_token() if args.pair else load_token() or save_token()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with single_instance(data_dir):
+        if args.install:
+            install_windows(data_dir)
+        binary = args.bin or next((data_dir / RUNTIME_DIR).rglob("sd-cli.exe"), None)
+        model = args.model or data_dir / CHECKPOINT
+        if not binary or not binary.is_file() or not model.is_file():
+            cli.error("Primero usa el instalador de Windows, o indica --bin y --model.")
+        binary, model = binary.resolve(), model.resolve()
+        if args.model is None and model.stat().st_size != MODEL_BYTES:
+            cli.error("El modelo no está completo. Vuelve a abrir el instalador.")
+        photos = configure_storage(data_dir)
+        if args.preview:
+            output = args.preview if args.preview.is_absolute() else photos / args.preview
+            wait_for_memory(model)
+            generate(binary, model, "Photorealistic architectural photograph of an empty Dominican office "
+                     "with call center headsets and daylight, no people", False, 4242,
+                     output, args.threads, time.time()+1800)
+            print(f"Muestra generada: {output}")
+            return
+        token = None if args.pair else load_token()
+        if not token:
+            if args.unattended:
+                cli.error("Falta el código de enlace. Abre el instalador manualmente.")
+            token = save_token()
+        if args.install or not (photos / "Prueba-Generador.png").is_file():
+            smoke_test(binary, model, photos, args.threads)
+        if args.start_on_logon:
+            start_on_logon(data_dir)
+            print("El generador iniciará automáticamente al entrar a Windows.", flush=True)
+        run_worker(token, binary, model, args.threads, photos)
+
+
+def run_worker(token, binary, model, threads, photos):
     print("Motor local listo. Déjalo abierto; el CRM programa las publicaciones.", flush=True)
     while True:
         try:
+            wait_for_memory(model)
             job = api(token, "/claim").get("job")
-            if job:
-                handle(job, token, binary, model, args.threads, photos)
+            if job and handle(job, token, binary, model, threads, photos):
                 continue
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
@@ -233,4 +374,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"No se pudo iniciar el generador: {error}", flush=True)
+        raise SystemExit(1) from None

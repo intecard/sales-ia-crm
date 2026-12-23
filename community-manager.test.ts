@@ -39,8 +39,15 @@ function harness(fail=false){
   if(method==='PATCH')Object.assign(row,body);return [structuredClone(row)];
  }};
  const publisher={destination:()=> '111',verify:async()=>({readVerified:true}),publish:async()=>{publishes++;if(fail)throw Error('CM_EXTERNAL_UNKNOWN');return{id:'provider-post',state:'published',url:null};}};
- const create=(source=catalog)=>new CommunityManager(store,{get:async()=>source},publisher as any);
- return {row,settings,create,history,publishes:()=>publishes};
+ const worker={flyer:true,video:false};
+ const videoPhoto='e2'+'1'.repeat(30);
+ const native={
+   media:async()=>worker.flyer?`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(row.payload,'local:photo')}.jpg`:null,
+   videoPhotoKey:async()=>worker.video?videoPhoto:null,
+   readVideoPhoto:async()=>{throw Error('Cached native test video should not be rendered again');},
+ };
+ const create=(source=catalog)=>new CommunityManager(store,{get:async()=>source},publisher as any,native);
+ return {row,settings,create,history,worker,videoPhoto,publishes:()=>publishes};
 }
 test('only canonical v6 jobs are displayed as current, not superseded drafts',()=>{
  const sample=planMonth(catalog,'2028-01-01');
@@ -116,12 +123,12 @@ test('a scheduled reel cannot send a cached MP4 when the catalog lacks a monthly
 
 test('a flyer without a fresh photograph remains queued; a prior illustration never publishes',async()=>{
  const h=harness();
- h.row.media_url=h.row.media_url.replace('/f2','/b1');
+ h.worker.flyer=false;
  await h.create().tick();
  assert.equal(h.publishes(),0);
  assert.equal(h.row.state,'queued');
  assert.equal(h.row.last_error,'CM_PHOTO_PENDING');
- h.row.media_url=`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(h.row.payload,'new photo')}.jpg`;
+ h.worker.flyer=true;
  await h.create().tick();
  assert.equal(h.publishes(),1);
  assert.equal(h.row.last_error,null);
@@ -135,12 +142,13 @@ test('reels do not reuse MP4s from the sketch era and can publish a ready photog
   h.row.payload=makeContent(catalog.courses[0],catalog,rdDay(new Date()),'short',0);
   h.row.content_hash=contentHash(h.row.payload);
   h.row.slot='v6:test:short:0:facebook:autorender-20261029:editorial-v8';
-  const ready=`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(h.row.payload)}.mp4`;
-  h.row.media_url=ready.replace('/v2','/b1');
+  const ready=`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(h.row.payload,'native-photo:'+h.videoPhoto)}.mp4`;
+  h.row.media_url=`https://example.supabase.co/storage/v1/object/public/crm-community/${brandedMediaKey(h.row.payload)}.mp4`;
   await h.create().tick();
   assert.equal(h.publishes(),0);
   assert.equal(h.row.state,'queued');
   assert.equal(h.row.last_error,'CM_PHOTO_PENDING');
+  h.worker.video=true;
   h.row.media_url=ready;
   await h.create().tick();
   assert.equal(h.publishes(),1);
