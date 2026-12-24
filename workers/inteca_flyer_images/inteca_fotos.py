@@ -21,11 +21,14 @@ import zipfile
 
 ORIGIN = "https://sales.ia.crm.inteca.com.do/api/local-flyer/worker"
 ROOT = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "INTECA-Fotos"
-CHECKPOINT = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf"
-MODEL_URL = ("https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/"
-             f"031b5f5df991f511b3f5fa8fed6d99048ababb69/{CHECKPOINT}?download=true")
-MODEL_HASH = "b8944e9fe0b69b36ae1b5bb0185b3a7b8ef14347fe0fa9af6c64c4829022261f"
-MODEL_BYTES = 1_566_768_416
+CHECKPOINT = "realisticVisionV60B1_v51HyperVAE-Q4_0.gguf"
+MODEL_URL = ("https://huggingface.co/second-state/Realistic_Vision_V6.0_B1-GGUF/resolve/"
+             f"81bf97de0845f1373bf99b7d9b541642deac3dab/{CHECKPOINT}?download=true")
+MODEL_HASH = "04b3a83ff7511dca57e4733d7093f3f5eefd6dc88b1b44ed97279119ccecfa26"
+MODEL_BYTES = 1_570_410_496
+OFFICE_PREVIEW = ("professional corporate photograph, wide view of an empty healthcare call "
+                  "center in Santo Domingo, headsets on desks with computer monitors, contemporary "
+                  "office, neutral daylight, clean white walls, wood desks, sharp focus, natural contrast")
 GIB = 1024 ** 3
 RUNTIME_DIR = "runtime-addada6"
 RUNTIME_URL = ("https://github.com/leejet/stable-diffusion.cpp/releases/download/"
@@ -174,14 +177,19 @@ def save_token():
 
 
 def photo_command(binary, model, prompt, people, seed, output, threads):
-    negative = ("illustration, vector, render, watermark, readable text, text overlay, logo, "
-                "collage, medical records, blurry, distorted, deformed hands")
+    negative = ("oversaturated, neon, grain, color noise, soft focus, low resolution, illustration, "
+                "drawing, jpeg artifacts, deformed anatomy, readable text, logo, watermark, medical records")
     if not people:
         negative += ", people, person, face, silhouette, human figure"
     compact = model.suffix.lower() == ".gguf"
-    width, height, steps = ("640", "384", "14") if compact else ("896", "512", "20")
+    if model.name == CHECKPOINT:
+        width, height = "640", "384"
+        settings = ["--steps", "8", "--sampling-method", "dpm++2m", "--scheduler", "karras", "--cfg-scale", "1.75"]
+    else:
+        width, height, steps = ("640", "384", "14") if compact else ("896", "512", "20")
+        settings = ["--steps", steps, "--sampling-method", "euler", "--cfg-scale", "6"]
     return [str(binary), "-m", str(model), "-p", prompt, "-n", negative, "-W", width, "-H", height,
-            "--steps", steps, "--sampling-method", "euler", "--cfg-scale", "6",
+            *settings,
             "-s", str(seed), "-t", str(threads), "-o", str(output),
             "--mmap", "--batched-cfg", "off", "--vae-tiling"]
 
@@ -267,12 +275,26 @@ def start_on_logon(data_dir):
                      f'if exist "{launcher}" call "{launcher}" --automatico\r\n')
 
 
+def install_launchers(data_dir):
+    source = Path(__file__).resolve().parent
+    if source == data_dir:
+        return
+    names = ("Iniciar-INTECA-Fotos.cmd", "Volver-a-Enlazar.cmd", "inteca_fotos.py")
+    # Validate all packaged files, and keep the existing installation until
+    # the new model has passed its local render test.
+    packaged = {name: (source / name).read_bytes() for name in names}
+    with tempfile.TemporaryDirectory(prefix="instalacion-", dir=data_dir) as stage:
+        for name, contents in packaged.items():
+            (Path(stage) / name).write_bytes(contents)
+        for name in names:
+            (Path(stage) / name).replace(data_dir / name)
+
+
 def smoke_test(binary, model, photos, threads):
     wait_for_memory(model)
-    preview = photos / "Prueba-Generador.png"
+    preview = photos / "Prueba-Fotografica.png"
     print("Probando el motor en esta computadora. La prueba no publica nada.", flush=True)
-    generate(binary, model, "Realistic documentary photograph of an empty modern Dominican "
-             "health administration office, orderly workstations and daylight, no people", False, 4242,
+    generate(binary, model, OFFICE_PREVIEW, False, 15346,
              preview, threads, time.time() + 29 * 60)
     print(f"Prueba local aprobada. Foto guardada en {preview}", flush=True)
 
@@ -319,8 +341,11 @@ def main():
     cli.add_argument("--threads", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)))
     cli.add_argument("--preview", type=Path, help="Generar una muestra local sin conectar al CRM.")
     cli.add_argument("--start-on-logon", action="store_true", help="Iniciar automáticamente al entrar a Windows.")
+    cli.add_argument("--install-launchers", action="store_true", help="Actualizar los iniciadores del paquete después de probar el modelo.")
     cli.add_argument("--unattended", action="store_true", help="Usar solo el enlace guardado, sin diálogos.")
     args = cli.parse_args()
+    if args.install_launchers and not args.install:
+        cli.error("--install-launchers requiere --install.")
     data_dir = args.data_dir.resolve() if args.data_dir else ROOT
     data_dir.mkdir(parents=True, exist_ok=True)
     with single_instance(data_dir):
@@ -337,9 +362,7 @@ def main():
         if args.preview:
             output = args.preview if args.preview.is_absolute() else photos / args.preview
             wait_for_memory(model)
-            generate(binary, model, "Photorealistic architectural photograph of an empty Dominican office "
-                     "with call center headsets and daylight, no people", False, 4242,
-                     output, args.threads, time.time()+1800)
+            generate(binary, model, OFFICE_PREVIEW, False, 15346, output, args.threads, time.time()+1800)
             print(f"Muestra generada: {output}")
             return
         token = None if args.pair else load_token()
@@ -347,8 +370,10 @@ def main():
             if args.unattended:
                 cli.error("Falta el código de enlace. Abre el instalador manualmente.")
             token = save_token()
-        if args.install or not (photos / "Prueba-Generador.png").is_file():
+        if args.install or not (photos / "Prueba-Fotografica.png").is_file():
             smoke_test(binary, model, photos, args.threads)
+        if args.install_launchers:
+            install_launchers(data_dir)
         if args.start_on_logon:
             start_on_logon(data_dir)
             print("El generador iniciará automáticamente al entrar a Windows.", flush=True)
@@ -367,7 +392,14 @@ def run_worker(token, binary, model, threads, photos):
             if exc.code == 401:
                 # A rotated or revoked key must be manually replaced.
                 raise SystemExit("Código rechazado. Consigue otro en el CRM y ejecuta con --pair.") from None
-            print(f"El CRM respondió HTTP {exc.code}; consultando de nuevo más tarde.", flush=True)
+            try:
+                code = json.loads(exc.read(2048)).get("error") if exc.code == 409 else None
+            except (OSError, ValueError, AttributeError):
+                code = None
+            if code == "NATIVE_FLYER_QUALITY":
+                print("El CRM descartó la foto por falta de nitidez; comprobaré si corresponde otro intento.", flush=True)
+            else:
+                print(f"El CRM respondió HTTP {exc.code}; consultando de nuevo más tarde.", flush=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"No se completó la tarea ({type(exc).__name__}); consultando de nuevo más tarde.", flush=True)
         time.sleep(60)

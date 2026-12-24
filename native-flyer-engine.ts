@@ -1,7 +1,7 @@
 import {brandedMediaKey, brandedMediaMatches, publicationVideo} from './community-publication-assets.ts';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import sharp from 'sharp';
-import { flyerPhotoPrompt, photoFingerprint } from './community-flyer-photography.ts';
+import { flyerPhotoPrompt, hasUsablePhotoDetail, photoFingerprint } from './community-flyer-photography.ts';
 import { renderEditorialImage } from './community-editorial-renderer.ts';
 import { flyerOffer,isPublishableFlyer } from './community-flyer-offer.ts';
 import { renderINTECAFlyer } from './community-flyer-renderer.ts';
@@ -75,6 +75,10 @@ export class NativeFlyerEngine {
   const [job]=await this.store.request(`crm_flyer_engine_jobs?asset_key=eq.${data.asset}&claim_token=eq.${data.lease}&state=eq.rendering&select=expires_at,studio_payload`);
   if(!job||Date.parse(job.expires_at)<=Date.now())throw Error('NATIVE_FLYER_EXPIRED');
   const photo=await normalizePhoto(bytes);
+  if(!await hasUsablePhotoDetail(photo)){
+   if(!await this.finish(token,data,null,'IMAGE_QUALITY_LOW'))throw Error('NATIVE_FLYER_EXPIRED');
+   throw Error('NATIVE_FLYER_QUALITY');
+  }
   const decision=await this.store.request('rpc/crm_lock_native_flyer_upload','POST',{
     p_hash:hash(token),p_asset:data.asset,p_lease:data.lease,p_fingerprint:await photoFingerprint(photo),
   });
@@ -132,12 +136,12 @@ export class NativeFlyerEngine {
  }
  async studioStatus(asset:string){
   if(!assetId.test(asset))throw Error('NATIVE_FLYER_NOT_FOUND');
-  const [row]=await this.store.request(`crm_flyer_engine_jobs?asset_key=eq.${asset}&studio_payload=not.is.null&select=state,attempts,scheduled_at,expires_at,media_key`);
+  const [row]=await this.store.request(`crm_flyer_engine_jobs?asset_key=eq.${asset}&studio_payload=not.is.null&select=state,attempts,scheduled_at,expires_at,media_key,error_code`);
   if(!row)throw Error('NATIVE_FLYER_NOT_FOUND');
   const restart=row.state==='failed'&&row.attempts<2&&Date.parse(row.scheduled_at)>Date.now()+600_000;
   const stopped=row.state!=='ready'&&!restart&&(Date.parse(row.scheduled_at)<Date.now()||
    (row.state==='failed')||(row.attempts>=2&&Date.parse(row.expires_at)<Date.now()));
-  return {asset,state:restart?'queued':stopped?'failed':row.state};
+  return {asset,state:restart?'queued':stopped?'failed':row.state,qualityRejected:row.error_code==='IMAGE_QUALITY_LOW'};
  }
  private privatePhotoObject(asset:string){
   const base=new URL(this.env.SUPABASE_URL||'');

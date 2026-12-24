@@ -27,11 +27,11 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
   editorialText(s,x,y,w,height,color,size,bold);
  // Keep critical material in the centre, above social app controls and left of action icons.
  const x=portrait?64:62, width=portrait?880:956;
- const start=portrait?300:60, logoSize=portrait?108:94;
+ const start=portrait?250:56, logoSize=portrait?116:106;
  const titleY=start+logoSize+(photoJpeg&&!portrait?16:27);
- const imageY=titleY+(photoJpeg&&!portrait?144:153), imageH=photoJpeg?(portrait?466:465):(portrait?420:388);
+ const imageY=titleY+(photoJpeg&&!portrait?144:153), imageH=photoJpeg?(portrait?506:465):(portrait?420:388);
  const lessonY=imageY+imageH+31;
- const factsY=portrait?1266:1000;
+ const factsY=portrait?1304:1000;
  const details=o.modality?`Duración: ${o.duration} · Modalidad: ${o.modality}`:`Duración: ${o.duration}`;
  const hookFirst=slide===0&&(p.kind==='short'||p.kind==='promo_video');
  const headline=slide===1?c.topic:slide===2?'Ponlo en práctica':c.headline;
@@ -52,8 +52,8 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  <g id="institutional-logo">
  ${rect(x,start,logoSize,logoSize,'#ffffff',14)}
  <image x="${x+3}" y="${start+3}" width="${logoSize-6}" height="${logoSize-6}" href="${xml(logo)}" preserveAspectRatio="xMidYMid meet"/>
- ${tx('INTECA',x+logoSize+23,start+4,width-logoSize-23,62,48,pal.ink,true)}
- ${tx('INSTITUTO TÉCNICO DEL CARIBE',x+logoSize+23,start+62,width-logoSize-23,35,24,pal.ink,true)}
+ ${tx('INTECA',x+logoSize+23,start+7,width-logoSize-23,62,50,pal.ink,true)}
+ ${tx('INSTITUTO TÉCNICO DEL CARIBE',x+logoSize+23,start+65,width-logoSize-23,35,26,pal.ink,true)}
  </g>
  <g id="${hookFirst?'opening-hook':'course-title'}">${tx(hookFirst?openingReelText(c):p.courseTitle,x,titleY,width,138,56,pal.ink,true)}</g>
  <g id="course-image-content">${image}</g>
