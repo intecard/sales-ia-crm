@@ -36,13 +36,13 @@ export function NativeFlyerPanel(){
    <p className="font-semibold">Generador local de fotos</p>
    <span className="rounded-full bg-slate-800 px-3 py-1 text-cyan-200">{status}</span>
   </div>
-  <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El motor prepara una foto por flyer, reel o video estándar. El CRM toma esa foto, crea el flyer o reel con el logo y lo publica automáticamente dentro de su horario.</p>
+  <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El CRM comprueba que tenga detalle antes de colocar el logo oficial y los datos del curso y publicar dentro de su horario.</p>
   {engine?.paired && !engine.connected && <p role="status" className="text-amber-200">
    {engine.lastSeen ? `Última conexión del generador: ${new Date(engine.lastSeen).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' })}. ` : ''}
    Abre el generador en la PC enlazada. Mientras no haya una foto nueva, las publicaciones pendientes esperan.
   </p>}
   <div className="flex flex-wrap gap-2">
-   <a href={base+'/download/windows'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar para Windows (disco D:)</a>
+   <a href={base+'/download/windows'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar generador fotográfico para Windows (D:)</a>
    <button type="button" onClick={()=>void action('pair')} disabled={busy||!engine}
     className="rounded bg-cyan-700 px-3 py-2 text-white disabled:opacity-50">{engine?.paired?'Crear un nuevo código':'Crear código de enlace'}</button>
    {engine?.paired&&<button type="button" onClick={()=>void action('disconnect')} disabled={busy}
@@ -66,7 +66,7 @@ export function NativeFlyerPanel(){
   {recent.length>0&&<div className="space-y-1 border-t border-slate-700 pt-2">
     <p className="font-semibold">Próximas fotos</p>
     {recent.map((job,index)=><p key={job.scheduled_at+index} className="text-slate-300">
-      {new Date(job.scheduled_at).toLocaleString('es-DO',{timeZone:'America/Santo_Domingo',dateStyle:'medium',timeStyle:'short'})} · {states[job.state]||'En preparación'}
+      {new Date(job.scheduled_at).toLocaleString('es-DO',{timeZone:'America/Santo_Domingo',dateStyle:'medium',timeStyle:'short'})} · {job.error_code==='IMAGE_QUALITY_LOW'?'Foto descartada por falta de nitidez':states[job.state]||'En preparación'}
     </p>)}
   </div>}
  </div>;

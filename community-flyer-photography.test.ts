@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { contentHash, makeContent, planMonth } from './community-plan.ts';
 import {NativeFlyerEngine,workerCredential} from './native-flyer-engine.ts';
-import { flyerPhotoPrompt, photoFingerprint } from './community-flyer-photography.ts';
+import { flyerPhotoPrompt, hasUsablePhotoDetail, photoFingerprint } from './community-flyer-photography.ts';
 import {renderCommunityVideo} from './community-media.ts';
 import {flyerOffer} from './community-flyer-offer.ts';
 import { renderINTECAFlyer } from './community-flyer-renderer.ts';
@@ -24,14 +24,14 @@ const catalog:Catalog={text:'source', hash:'9'.repeat(64), generalSchedule:'Sáb
 const jobs=planMonth(catalog,'2026-01-01').filter(j=>j.payload.kind==='flyer');
 const unique=jobs.filter(j=>j.channel==='facebook');
 const env={SUPABASE_URL:'https://crm-storage.example.test',SUPABASE_SERVICE_ROLE_KEY:'storage-test-only'};
-const image=await sharp(Buffer.from(`<svg width="800" height="450"><rect width="800" height="450" fill="#fb8"/><circle cx="420" cy="220" r="140" fill="#27a"/></svg>`)).jpeg().toBuffer();
+const image=await sharp('public/creative/call-center.webp').resize(800,450).jpeg({quality:91}).toBuffer();
 
 test('morning authorization scenes alternate workers, empty office and another team',()=>{
  const mornings=unique.filter(j=>j.payload.editorialSlot==='morning');
  const variants=mornings.slice(0,3).map(j=>flyerPhotoPrompt(j.payload));
- assert.match(variants[0],/call center.*professionals actively working/);
+ assert.match(variants[0],/call center.*professionals at work/);
  assert.match(variants[1],/call center.*empty workplace with no people/);
- assert.match(variants[2],/call center.*completely different group/);
+ assert.match(variants[2],/call center.*coworkers of different ages/);
  for(const job of unique) {
   const sibling=jobs.find(j=>j.channel==='instagram'&&j.payload.assetKey===job.payload.assetKey)!;
   assert.equal(flyerPhotoPrompt(job.payload),flyerPhotoPrompt(sibling.payload));
@@ -75,7 +75,8 @@ test('local worker assembles one ready photo for both channels, with no image AP
   if(route.startsWith('crm_flyer_engine_settings?')) return [{id:'inteca'}];
   if(route.includes('state=eq.rendering')) return [{expires_at:deadline}];
   if(route.endsWith('crm_lock_native_flyer_upload')){
-   assert.equal((body as {p_fingerprint:string}).p_fingerprint, await photoFingerprint(image));
+   const normalized=await sharp(image).rotate().flatten({background:'#ffffff'}).toColourspace('srgb').jpeg({quality:91}).toBuffer();
+   assert.equal((body as {p_fingerprint:string}).p_fingerprint, await photoFingerprint(normalized));
    return phase==='unique'?'locked':'similar';
   }
   if(route.startsWith('crm_community_jobs?')) return [{payload:p,content_hash:contentHash(p)}];
@@ -104,6 +105,29 @@ test('local worker assembles one ready photo for both channels, with no image AP
  phase='similar';
  await assert.rejects(engine.upload(token,{asset,lease},image),/NATIVE_FLYER_TOO_SIMILAR/);
  assert.equal(uploads,1);
+});
+
+test('a blurred rendering is marked for a retry before a flyer or reel can be stored',async()=>{
+ const blurred=await sharp(image).blur(18).jpeg().toBuffer();
+ assert.ok(await hasUsablePhotoDetail(image));
+ assert.equal(await hasUsablePhotoDetail(blurred),false);
+ const secret='b'.repeat(43);
+ const data={asset:unique[0].payload.assetKey,lease:'0ab03c8e-3ee0-4a0b-8a95-2ad83e132fcd'};
+ const calls:string[]=[];
+ const store={request:async(route:string,_method?:string,body?:unknown)=>{
+  calls.push(route);
+  if(route.startsWith('crm_flyer_engine_settings?'))return [{id:'inteca'}];
+  if(route.includes('state=eq.rendering'))return [{expires_at:'2099-01-01T00:00:00Z'}];
+  if(route==='rpc/crm_finish_native_flyer'){
+   assert.equal((body as {p_error:string}).p_error,'IMAGE_QUALITY_LOW');
+   assert.equal((body as {p_media:string|null}).p_media,null);
+   return true;
+  }
+  throw Error('Quality rejection must precede storage and fingerprint locking');
+ }};
+ const engine=new NativeFlyerEngine(store,{get:async()=>catalog},env,async()=>{throw Error('Unexpected storage upload');});
+ await assert.rejects(engine.upload(secret,data,blurred),/NATIVE_FLYER_QUALITY/);
+ assert.equal(calls.at(-1),'rpc/crm_finish_native_flyer');
 });
 
 test('the studio assembles an uploaded original photo privately and blocks repeated photos',async()=>{
@@ -163,7 +187,7 @@ test('every course family has its own photoreal workplace and a different retry 
   assert.ok(item);
   const first=flyerPhotoPrompt(item.payload,{studio:true,attempt:1});
   const second=flyerPhotoPrompt(item.payload,{studio:true,attempt:2});
-  assert.match(first,/Photorealistic documentary photograph/);
+  assert.match(first,/photorealistic documentary photograph/);
   assert.match(first,setting);assert.match(second,setting);
   assert.notEqual(first,second);
  }

@@ -5,42 +5,42 @@ import { publicationVideo } from './community-publication-assets.ts';
 import type { CommunityPayload } from './community-plan.ts';
 
 const workplaces: Record<CourseFamily, string> = {
-  authorizations: 'a healthcare authorizations call center in Santo Domingo, with headsets, workstation rows and anonymous eligibility screens',
-  master_authorizations: 'a healthcare authorization escalation team operations room with a case planning board without writing',
-  precertification: 'a healthcare precertification administrative desk with blank document trays, a scanner and a practice workstation',
-  patient_service: 'an accessible clinic reception and patient services desk, with an appointment counter',
-  pharmacology: 'an educational medical representative training room with molecule models, unbranded boxes and blank reference cards',
-  nursing: 'a nursing simulation classroom with a medical training mannequin on a simulation bed, no real patients and no active procedure',
-  health_insurance_promoter: 'a health insurance orientation office with consultation desks and anonymous coverage diagrams',
-  health_promoter: 'a community health education workshop in a Dominican neighborhood center with unlabelled educational props',
-  medical_billing: 'a medical billing back office with anonymous practice forms and computer workstations',
-  pharmacy: 'a pharmacy training lab with shelves of plain medicine boxes and an unbranded learning counter',
-  unknown: 'a practical vocational training room with equipment visibly relevant to the course',
+  authorizations: 'healthcare authorizations call center',
+  master_authorizations: 'healthcare authorization escalation team office',
+  precertification: 'medical precertification administrative desk',
+  patient_service: 'clinic reception and appointment counter',
+  pharmacology: 'medical representative training room',
+  nursing: 'nursing simulation classroom with training mannequin',
+  health_insurance_promoter: 'health insurance orientation office',
+  health_promoter: 'community health education workshop',
+  medical_billing: 'medical billing back office',
+  pharmacy: 'pharmacy training lab',
+  unknown: 'vocational training classroom',
 };
 const courseDetails:Record<CourseFamily,readonly string[]> = {
-  authorizations:['rows of headsets and privacy screens','a workspace for verifying insurance eligibility','a call operator desk with a blank case folder'],
-  master_authorizations:['a quiet escalation review desk','a small supervisor training room with a blank planning board','a two-monitor approval workflow workstation'],
-  precertification:['a document scanner and separate practice document trays','a preparation desk with a case checklist turned face down','a clinic administrative station with a blank approval form'],
-  patient_service:['a reception counter with chairs in a welcoming waiting area','an accessible appointment desk with space for two visitors','a consultation counter with gentle daylight'],
-  pharmacology:['unbranded medicine packages on a training table','a learning station with molecule models and plain sample boxes','a training table for explaining medicine information with no visible text'],
-  nursing:['a training mannequin and a simulation bed','a practice blood-pressure cuff with classroom equipment','a practical nursing skills lab with clean, non-invasive training supplies'],
-  health_insurance_promoter:['a desk for explaining benefit choices','a small orientation office with anonymous coverage paperwork','a consultation space with plain training materials'],
-  health_promoter:['a community hall set up for a public education workshop','unlabeled health education props on a workshop table','a community learning corner with anonymous materials'],
-  medical_billing:['a quiet billing workstation with generic practice forms','a back-office desk organized into claim document trays','a team training desk with blank billing examples'],
-  pharmacy:['a dispensing practice counter with unbranded packages','a pharmacy inventory practice shelf','a pharmacy classroom workbench with plain labeled-free training boxes'],
-  unknown:['tools that support the subject of the course','a learning workstation with relevant teaching materials','a realistic training environment suitable for this subject'],
+  authorizations:['headsets and desktop workstations','telephone headsets and monitors','headset and case folders'],
+  master_authorizations:['dual monitors at a review desk','paper folders and planning board','supervisor workstation and headsets'],
+  precertification:['document scanner and filing trays','case folders at a workstation','scanner and organized paperwork'],
+  patient_service:['waiting chairs and reception desk','appointment counter and monitor','accessible reception desk'],
+  pharmacology:['unbranded medicine packages','molecular models and sample boxes','plain sample containers'],
+  nursing:['simulation bed and mannequin','blood pressure cuff and training equipment','mannequin and classroom instrument tray'],
+  health_insurance_promoter:['benefits consultation desk','folders and meeting table','consultation desk with brochures'],
+  health_promoter:['workshop tables and educational supplies','health education props and chairs','community classroom materials'],
+  medical_billing:['practice billing forms','organized claim document trays','desktop monitor and practice paperwork'],
+  pharmacy:['dispensing counter and plain packages','inventory shelves of unbranded boxes','workbench and medicine containers'],
+  unknown:['hands-on teaching supplies','training desk and equipment','learning materials and classroom equipment'],
 };
 const scenes = [
-  'A candid eye-level view of two Dominican professionals actively working, taking calls or preparing the room. Soft morning light.',
-  'An architecture photograph of the empty workplace with no people, silhouettes, portraits or faces. Wide shot from the entrance.',
-  'A completely different group of Dominican adults actively collaborating; vary ages, hair, clothes and where they sit. Three-quarter angle and bright side lighting.',
-  'Tight documentary detail of the tools of the trade laid out before a shift. No visible writing or people. Clean side light and texture.',
-  'Over-the-shoulder candid view of one Dominican professional and a colleague with different ages, hair and wardrobe, focusing on workspace and task. Diffuse window light.',
-  'Wide composition from the opposite end: a different floor plan and furniture, empty workplace under warm end-of-day light; no people or faces.',
-  'Foreground instruments with a small team at work in the midground, visually distinct clothing and no poses. Natural overhead light.',
-  'Unoccupied workplace seen obliquely from a high corner, visually distinct color scheme and window placement. No people.',
+  'two Dominican professionals at work, candid eye-level view',
+  'empty workplace with no people, wide architectural view from entrance',
+  'Dominican coworkers of different ages working together, three-quarter view',
+  'close view of work equipment with no people, textured side light',
+  'one Dominican professional concentrating at a workstation, over-the-shoulder angle',
+  'empty workplace with no people, window side, warm late-afternoon light',
+  'Dominican professional in navy at work, equipment in foreground',
+  'unoccupied workplace, no people, high-angle wide composition',
 ];
-const views = ['clean neutral tones', 'muted teal and natural wood', 'warm clay and white', 'cool slate and cream', 'soft ocean blue and amber', 'linen tones and forest green', 'pale gray and mint', 'soft violet and white'];
+const views = ['white walls', 'light oak furniture', 'beige walls', 'gray workstations', 'glass partitions', 'plants in background', 'wood and white desks', 'pale blue wall'];
 export function flyerPhotoPrompt(p: CommunityPayload, options: {studio?:boolean;attempt?:number}={}) {
   const date = p.editorialDate || '';
   const day = Date.parse(date + 'T00:00:00Z') / 86_400_000 - Date.UTC(2026,0,1)/86_400_000;
@@ -54,14 +54,25 @@ export function flyerPhotoPrompt(p: CommunityPayload, options: {studio?:boolean;
   const palette = views[hashByte % views.length];
   const family=courseFamily(p.courseTitle);
   const context=courseDetails[family][(hashByte+(options.attempt??1))%courseDetails[family].length];
-  return [
-    `Photorealistic documentary photograph: ${workplaces[family]}. ${scene}`,
-    `Show relevant workplace detail such as ${context}. Educational promotional photo, natural texture, editorial composition with unposed subjects.`,
-    `Educational context: ${p.courseTitle}, ${p.creative.topic}.`,
-    `Art direction for this unique composition: ${palette}. Natural editorial camera exposure and candid professional activity, not a staged stock pose. Keep important subjects inside the middle 70 percent so the photo can be cropped.`,
-    'Show a fictional place and fictional adults if requested. Unbranded. Screens and papers must be blank or softly blurred, with no legible information.',
-    'Return just the photograph, no writing, prices, logos, badges, collage, border or graphic overlay. No actual patient information, clinical treatment or claims.',
-  ].join('\n');
+  return `Sharp focus, photorealistic documentary photograph, ${workplaces[family]} in Santo Domingo, ${scene}, ${context}, natural window light, neutral colors, ${palette}`;
+}
+
+// Sample at the same size regardless of the source. Require intensity edges
+// across the frame, so a single sharp object cannot rescue a uniformly soft photo.
+export async function hasUsablePhotoDetail(photo: Buffer) {
+  const w=180,h=96;
+  const gray=await sharp(photo,{limitInputPixels:4_000_000}).greyscale().resize(w,h,{fit:'fill'}).raw().toBuffer();
+  let clear=0,distinct=0,fine=0;
+  const tiles=new Uint16Array(24);
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=y*w+x;
+    const magnitude=Math.abs(gray[i+1]-gray[i-1])+Math.abs(gray[i+w]-gray[i-w]);
+    if(magnitude>=18){clear++;tiles[Math.floor(y/24)*6+Math.floor(x/30)]++;}
+    if(magnitude>=28)distinct++;
+    if(Math.abs(2*gray[i]-gray[i-1]-gray[i+1])+Math.abs(2*gray[i]-gray[i-w]-gray[i+w])>=15)fine++;
+  }
+  const count=(w-2)*(h-2);
+  return clear/count>=.20 && distinct/count>=.10 && fine/count>=.08 && tiles.filter(n=>n>=60).length>=8;
 }
 
 export async function photoFingerprint(photo: Buffer) {

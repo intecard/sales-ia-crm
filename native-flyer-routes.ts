@@ -59,7 +59,7 @@ export function nativeFlyerAdminRouter(engine:NativeFlyerEngine){
  router.get('/download',(_req,res)=>res.download(path.resolve('workers/inteca_flyer_images/inteca_fotos.py'),'inteca_fotos.py'));
  router.get('/download/windows',(_req,res)=>res.download(
   path.resolve('workers/inteca_flyer_images/INTECA_Generador_Local_Windows.zip'),
-  'INTECA_Generador_Local_Windows.zip'
+  'INTECA_Generador_Fotografico_Windows.zip'
  ));
  return router;
 }

@@ -4,7 +4,7 @@ import type {CatalogCourse} from '../../whatsapp-catalog';
 const base='/api/advertising/community/photos/local';
 const action={'X-CRM-Action':'advertising'};
 const historyKey='inteca-studio-current-photo-v1';
-type Job={asset:string;state:'queued'|'rendering'|'uploading'|'ready'|'failed'};
+type Job={asset:string;state:'queued'|'rendering'|'uploading'|'ready'|'failed';qualityRejected?:boolean};
 const progress:Record<Job['state'],string>={
  queued:'Foto en cola. El equipo puede estar terminando otra imagen.',
  rendering:'Generando una escena fotográfica nueva. Puedes dejar esta página y volver.',
@@ -91,7 +91,9 @@ export function EditorialCreativeStudio(){
    </label>
   </div>
   {error&&<p role="alert" className="text-amber-300">{error}</p>}
-  {job&&<p role="status" className="text-sm text-cyan-100">{progress[job.state]}</p>}
+  {job&&<p role="status" className="text-sm text-cyan-100">{job.qualityRejected&&job.state==='failed'
+   ?'La foto no tenía suficiente nitidez. Genera otra imagen o elige una foto propia.'
+   :job.qualityRejected&&job.state==='queued'?'La primera foto no tenía suficiente nitidez. El equipo probará una escena diferente.':progress[job.state]}</p>}
   {url&&<>
    <img src={url} alt="Flyer fotográfico con datos del curso" className="max-h-[760px] max-w-full rounded-xl"/>
    <a href={url} download={'INTECA-'+job?.asset.slice(0,8)+'.jpg'} className="inline-block bg-blue-700 p-3 rounded">Descargar flyer</a>

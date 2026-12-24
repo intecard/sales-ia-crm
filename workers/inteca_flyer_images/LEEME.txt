@@ -1,7 +1,9 @@
 GENERADOR NATIVO DE INTECA · WINDOWS 64 BITS
 
-1. Descomprime el ZIP y ejecuta Instalar-INTECA-Fotos.cmd.
-2. Conserva el disco D: conectado. El modelo ligero (~1.6 GB), las fotos
+1. Si ya estaba abierto el motor de fotos, deja que termine el trabajo en
+   curso y cierra solo esa ventana. Descomprime este ZIP y ejecuta
+   Instalar-INTECA-Fotos.cmd. No hace falta desinstalar nada.
+2. Conserva el disco D: conectado. El modelo fotográfico (~1.6 GB), las fotos
    y los temporales se guardan en D:\INTECA_Fotos. El modelo anterior no se borra.
 3. El instalador usa el enlace guardado en este usuario de Windows.
    Si no lo encuentra, abre una ventana donde puedes pegarlo con Ctrl+V.
@@ -12,13 +14,15 @@ GENERADOR NATIVO DE INTECA · WINDOWS 64 BITS
 5. Deja la PC conectada a internet y sin suspender. Tras iniciar sesión
    en Windows, el generador arranca automáticamente si D: está conectado.
    También puedes abrir D:\INTECA_Fotos\Iniciar-INTECA-Fotos.cmd a mano.
-6. En el CRM, revisa Equipo conectado y luego Foto lista. El CRM encarga
-   las fotos nuevas, arma los flyers y reels con su logo y publica por horario.
+6. La muestra queda en D:\INTECA_Fotos\Fotos\Prueba-Fotografica.png.
+   En el CRM, revisa Equipo conectado y luego Foto lista. El CRM encarga
+   una foto nueva, comprueba la nitidez y arma cada flyer o reel con el
+   logo oficial, los datos del curso y los precios del catálogo.
 
 Si el CRM rechaza el código guardado, crea uno nuevo y abre Volver-a-Enlazar.cmd.
 No compartas el código. No se incluye ningún código en este ZIP.
 
-El paquete descarga el binario de stable-diffusion.cpp y el modelo comprimido
-SD 1.5 de second-state en Hugging Face. El motor funciona localmente, sin
+El paquete descarga el binario de stable-diffusion.cpp y la versión comprimida
+de Realistic Vision, de second-state en Hugging Face. El motor funciona localmente, sin
 cargos por imagen. El plan gratuito de Render aloja el CRM y ensambla los reels;
 no sustituye la computadora que genera las fotografías.
