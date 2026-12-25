@@ -2,6 +2,7 @@ import type { SalesStore, SalesOpportunity } from './sales-agent.ts';
 import type { SalesFollowupAgent } from './sales-followup.ts';
 import type { EnrollmentAgent, Enrollment } from './enrollment-agent.ts';
 import type { WhatsAppRecipient } from './whatsapp-routing.ts';
+import type { WhatsAppGroups } from './whatsapp-groups.ts';
 
 export const INTECA_CEO_WHATSAPP = '18097065502';
 export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
@@ -10,7 +11,7 @@ export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
 const clean = (value: unknown, max = 180) => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, max);
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const HELP = `Sr. Luis Ramírez, soy su asistente de Dirección General de INTECA. Consulto registros reales del CRM.
-Escribe: resumen · estudiantes · pendientes · revisión · atención · fiscal.
+Escribe: resumen · estudiantes · pendientes · revisión · atención · fiscal · grupos.
 Para ver más: pendientes 2 (página 2), estudiantes 2, etc.
 Para un caso: ficha ID o cliente 809XXXXXXX. Para pagos validados: pagos validados.
 Instrucciones: pausar ID · reanudar ID · seguimiento ID · matricular ID.
@@ -42,7 +43,7 @@ export function ownerCommand(text: string) {
   return {action:'ayuda',key:'',page:1};
 }
 export class OwnerAgent {
-  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent) {}
+  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent, private groups?: Pick<WhatsAppGroups,'ownerCommand'>) {}
   async isOwner(recipient: WhatsAppRecipient) {
     if (!isDirectorNumber(recipient) || !this.store.configured()) return false;
     const settings = await this.followup.settings();
@@ -51,6 +52,8 @@ export class OwnerAgent {
   async respond(recipient: WhatsAppRecipient, messageId: string, text: string, signed = false) {
     if (!signed || !await this.isOwner(recipient)) throw Error('OWNER_UNAUTHORIZED');
     await this.followup.ownerInbound(recipient.id);
+    const groupsReply = await this.groups?.ownerCommand(messageId,text);
+    if(groupsReply!==undefined)return groupsReply;
     const cmd = ownerCommand(text);
     if (cmd.action === 'ayuda') return HELP;
     if (cmd.action === 'resumen') {
