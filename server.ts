@@ -1,5 +1,6 @@
 import { generateWithFallback, aiRuntime } from './ai-resilience.ts';
-import { OwnerAgent, isDirectorNumber } from './owner-agent.ts';
+import { OwnerAgent, isDirectorNumber, INTECA_CEO_WHATSAPP } from './owner-agent.ts';
+import { WhatsAppGroups } from './whatsapp-groups.ts';
 import { validWhatsAppSignature } from './whatsapp-auth.ts';
 import { AGENT_PLAYBOOKS } from './team/playbooks.ts';
 import { TEAM_AGENTS } from './team/agents.ts';
@@ -67,7 +68,12 @@ const salesFollowup = new SalesFollowupAgent(salesStore);
 const salesFollowupTimer = setInterval(() => void salesFollowup.tick(), 60000);
 salesFollowupTimer.unref();
 const enrollmentAgent = new EnrollmentAgent(salesStore);
-const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent);
+const whatsAppGroups = new WhatsAppGroups(salesStore, INTECA_CEO_WHATSAPP);
+const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent, whatsAppGroups);
+setInterval(() => void whatsAppGroups.tick().catch(() => console.warn('WhatsApp group jobs pending')), 60_000).unref();
+if(process.env.RENDER==='true'&&salesStore.configured()){
+  void whatsAppGroups.readiness().then(status=>console.info('WhatsApp groups readiness '+JSON.stringify(status)));
+}
 const advertisingAgent = new AdvertisingAgent(salesStore, whatsAppCatalog);
 const agentConnections = new AgentConnections(advertisingAgent);
 agentConnections.startMonitoring();
@@ -620,6 +626,15 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
         const conversation = await whatsAppConversations.get(memoryKey);
         if (conversation.turns.some(turn => turn.role === 'assistant' && turn.id === messageId)) return;
         const previousSale = salesStore.configured() ? await salesStore.get(memoryKey) : undefined;
+        if (signed && message.type==='text' && (!previousSale || previousSale.control==='auto')) {
+          const groupReply=await whatsAppGroups.privateRequest(recipient,userMessage);
+          if(groupReply!==undefined){
+            await sendWhatsAppTextMessage(recipient,groupReply);
+            rememberReply(conversation,groupReply,'',messageId);
+            await whatsAppConversations.save(memoryKey,conversation);
+            return;
+          }
+        }
         if (previousSale) conversation.facts = { ...previousSale.profile, ...conversation.facts };
         rememberUser(conversation, userMessage, messageId, false);
         rememberSalesPreferences(conversation, userMessage);
@@ -2321,6 +2336,9 @@ app.post('/api/webhooks/meta/whatsapp', (req, res) => {
     }
 
     const messages = extractWhatsAppMessages(event, process.env.WHATSAPP_PHONE_NUMBER_ID);
+    if(signedWhatsAppRequests.has(req)){
+      void whatsAppGroups.observe(event).catch(() => console.warn('WhatsApp group update pending'));
+    }
 
     const statuses =
       event.entry?.flatMap(

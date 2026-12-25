@@ -34,7 +34,8 @@ export function extractWhatsAppMessages(event: any, phoneNumberId?: string) {
       const value = change.value;
       if (phoneNumberId && value?.metadata?.phone_number_id !== phoneNumberId) continue;
       if (!Array.isArray(value?.messages)) continue;
-      messages.push(...value.messages);
+      // Group messages are handled separately and must never become private leads or owner commands.
+      messages.push(...value.messages.filter((message: any) => !message || !Object.hasOwn(message, 'group_id')));
     }
   }
   return messages;
