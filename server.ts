@@ -1,6 +1,7 @@
 import { generateWithFallback, aiRuntime } from './ai-resilience.ts';
 import { OwnerAgent, isDirectorNumber, INTECA_CEO_WHATSAPP } from './owner-agent.ts';
 import { WhatsAppGroups } from './whatsapp-groups.ts';
+import { OwnerWhatsAppTeam } from './owner-whatsapp-team.ts';
 import { validWhatsAppSignature } from './whatsapp-auth.ts';
 import { AGENT_PLAYBOOKS } from './team/playbooks.ts';
 import { TEAM_AGENTS } from './team/agents.ts';
@@ -70,7 +71,6 @@ const salesFollowupTimer = setInterval(() => void salesFollowup.tick(), 60000);
 salesFollowupTimer.unref();
 const enrollmentAgent = new EnrollmentAgent(salesStore);
 const whatsAppGroups = new WhatsAppGroups(salesStore, INTECA_CEO_WHATSAPP);
-const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent, whatsAppGroups);
 setInterval(() => void whatsAppGroups.tick().catch(() => console.warn('WhatsApp group jobs pending')), 60_000).unref();
 if(process.env.RENDER==='true'&&salesStore.configured()){
   void whatsAppGroups.readiness().then(status=>console.info('WhatsApp groups readiness '+JSON.stringify(status)));
@@ -99,6 +99,11 @@ enrollmentTimer.unref();
 setTimeout(() => void enrollmentAgent.tick(), 10000).unref();
 const whatsAppConversations = new ConversationStore(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 void whatsAppConversations.verify();
+const ownerWhatsAppTeam=new OwnerWhatsAppTeam(salesStore,whatsAppConversations,async prompt=>{
+  const result=await generateGeminiContentWithFallback(prompt,{temperature:0.25,maxOutputTokens:1536,httpOptions:{timeout:15_000,retryOptions:{attempts:1}}},true);
+  return result.text||'';
+},()=>buildAgentKnowledgePrompt('catálogo interno INTECA'),()=>process.env.WHATSAPP_PHONE_NUMBER_ID||'',()=>void communityManager.tick());
+const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent, whatsAppGroups,ownerWhatsAppTeam);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
