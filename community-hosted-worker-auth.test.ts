@@ -8,6 +8,8 @@ test('hosted photo access is limited to a trusted production workflow and runner
   workflow_ref:'intecard/sales-ia-crm/.github/workflows/inteca-cloud-photos.yml@refs/heads/main',
   runner_environment:'github-hosted',event_name:'schedule'};
  assert.equal(isTrustedHostedPhotoRun(claims),true);
+ assert.equal(isTrustedHostedPhotoRun({...claims,sub:'repo:intecard@216626406/sales-ia-crm@1372358711:ref:refs/heads/main'}),true);
+ assert.equal(isTrustedHostedPhotoRun({...claims,sub:'repo:intecard@216626406/sales-ia-crm@9:ref:refs/heads/main'}),false);
  for(const m of [{repository_id:'987'},{repository_owner_id:'987'},{event_name:'pull_request'},{ref:'refs/heads/demo'},
   {workflow_ref:'intecard/sales-ia-crm/.github/workflows/other.yml@refs/heads/main'},{runner_environment:'self-hosted'}])
    assert.equal(isTrustedHostedPhotoRun({...claims,...m}),false);
