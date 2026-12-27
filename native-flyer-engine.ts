@@ -8,6 +8,7 @@ import { renderINTECAFlyer } from './community-flyer-renderer.ts';
 import { communityAssetUrl, storeCommunityAsset } from './community-media.ts';
 import { contentHash, makeContent, rdDay, type CommunityPayload } from './community-plan.ts';
 import type { CatalogStore } from './whatsapp-catalog.ts';
+import {archiveStudioCandidates} from './community-cloud-studio.ts';
 
 type Store={request:(route:string,method?:string,body?:unknown)=>Promise<any>};
 type Claim={authorized:boolean;assetKey?:string;payload?:CommunityPayload;lease?:string;attempt?:number;expiresAt?:string;studio?:boolean};
@@ -19,7 +20,7 @@ export function workerCredential(header:string|undefined) {
 }
 
 export class NativeFlyerEngine {
- constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env=process.env,private fetcher=fetch){}
+ constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env=process.env,private fetcher=fetch,private useCloudStudio=false){}
  async status(){
   const current=encodeURIComponent(new Date().toISOString());
   const [settings,recent]=await Promise.all([
@@ -31,8 +32,9 @@ export class NativeFlyerEngine {
   const offline=!(s.last_seen && Date.now()-Date.parse(s.last_seen)<5*60_000);
   const rendering=recent.some((j:{state:string;expires_at:string})=>['rendering','uploading'].includes(j.state)&&Date.parse(j.expires_at)>Date.now());
   return {enabled:s.enabled,paired:Boolean(s.token_hash),connected:Boolean(s.enabled&&s.token_hash&&s.last_seen&&(!offline||rendering)),
-    lastSeen:s.last_seen,recent,provider:'local',imageCharges:false};
+    lastSeen:s.last_seen,recent,provider:this.cloudStudio?'cloud_composition':'local',cloudStudio:this.cloudStudio,imageCharges:false};
  }
+ private get cloudStudio(){return this.useCloudStudio&&this.env.CM_CLOUD_STUDIO_ENABLED!=='false';}
  async pair(){
   const token=randomBytes(32).toString('base64url');
   const rows=await this.store.request('crm_flyer_engine_settings?id=eq.inteca','PATCH',{token_hash:hash(token),enabled:true,last_seen:null});
@@ -113,10 +115,21 @@ export class NativeFlyerEngine {
   const p=makeContent(course,catalog,date,'flyer',0,randomInt(1,100_000));
   p.assetKey=randomBytes(16).toString('hex');
   p.kind=kind;
-  const photo=bytes?await normalizePhoto(bytes):null;
-  const created=await this.store.request('rpc/crm_create_studio_flyer','POST',{
-   p_asset:p.assetKey,p_payload:p,p_fingerprint:photo?await photoFingerprint(photo):null,
+  let photo=bytes?await normalizePhoto(bytes):null;
+  const reserve=(image:Buffer|null)=>async()=>await this.store.request('rpc/crm_create_studio_flyer','POST',{
+   p_asset:p.assetKey,p_payload:p,p_fingerprint:image?await photoFingerprint(image):null,
   });
+  let created:string;
+  if(!bytes&&this.cloudStudio){
+   const candidates=await archiveStudioCandidates(course.title,p.designSeed??0);
+   if(!candidates.length)throw Error('NATIVE_FLYER_NO_CLOUD_PHOTO');
+   created='similar';
+   for(const image of candidates){
+    photo=image;
+    created=await reserve(photo)();
+    if(created!=='similar')break;
+   }
+  }else created=await reserve(photo)();
   if(created!=='created'){
    const failure:Record<string,string>={offline:'OFFLINE',busy:'BUSY',limit:'LIMIT',similar:'TOO_SIMILAR'};
    throw Error('NATIVE_FLYER_'+(failure[created]||'UNAVAILABLE'));

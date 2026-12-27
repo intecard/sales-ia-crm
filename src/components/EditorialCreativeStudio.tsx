@@ -29,6 +29,7 @@ export function EditorialCreativeStudio(){
  const [job,setJob]=useState<Job|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [format,setFormat]=useState<'flyer'|'story'>('flyer');
  const [connected,setConnected]=useState<boolean|null>(null);
+ const [cloud,setCloud]=useState(false);
  useEffect(()=>{
   const controller=new AbortController();
   const options={signal:controller.signal};
@@ -37,8 +38,8 @@ export function EditorialCreativeStudio(){
   }).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
   const asset=recentAsset();
   if(asset)void data<Job>(base+'/studio/'+asset,options).then(setJob).catch(()=>{});
-  const check=()=>void data<{connected:boolean}>(base+'/status',options)
-   .then(d=>setConnected(d.connected)).catch(()=>{if(!controller.signal.aborted)setConnected(null);});
+  const check=()=>void data<{connected:boolean;cloudStudio?:boolean}>(base+'/status',options)
+   .then(d=>{setConnected(d.connected);setCloud(d.cloudStudio===true);}).catch(()=>{if(!controller.signal.aborted)setConnected(null);});
   check();
   const timer=window.setInterval(check,30_000);
   return ()=>{window.clearInterval(timer);controller.abort();};
@@ -74,8 +75,8 @@ export function EditorialCreativeStudio(){
  const url=job?.state==='ready'?base+'/studio/'+job.asset+'/image':'';
  return <section className="rounded-2xl bg-slate-950 text-white p-5 space-y-4">
   <h3 className="text-xl font-bold">Estudio de flyers fotográficos</h3>
-  <p>Genera una escena distinta para cada pieza. El CRM añade el logo, el nombre completo del curso, su duración y los precios del catálogo.</p>
-  <p className="text-sm text-slate-300">{connected?'Equipo de fotos conectado.':connected===false?'Equipo de fotos desconectado. Enlázalo en Community Manager → Generador local de fotos, o usa una foto propia.':'Verificando el equipo de fotos…'}</p>
+  <p>El CRM añade el logo, el nombre completo del curso, su duración y los precios del catálogo.</p>
+  <p className="text-sm text-slate-300">{cloud?'Estudio en la nube: crea piezas desde el banco de fotos del curso sin mantener tu PC encendida.':connected?'Equipo de fotos conectado.':connected===false?'Equipo de fotos desconectado. Puedes subir una foto propia.':'Verificando el estudio…'}</p>
   <div className="flex gap-3 flex-wrap">
    <select aria-label="Curso para el flyer" value={selected} onChange={e=>setSelected(e.target.value)} disabled={busy||pending} className="bg-slate-800 p-2 rounded max-w-full">
     {courses.map(c=><option key={c.title}>{c.title}</option>)}
@@ -83,7 +84,7 @@ export function EditorialCreativeStudio(){
    <select aria-label="Tamaño del flyer" value={format} onChange={e=>setFormat(e.target.value==='story'?'story':'flyer')} disabled={busy||pending} className="bg-slate-800 p-2 rounded">
     <option value="flyer">Flyer 1080 × 1350</option><option value="story">Historia 1080 × 1920</option>
    </select>
-   <button onClick={()=>void generate()} disabled={!selected||busy||pending||connected!==true} className="bg-teal-700 rounded p-3 disabled:opacity-40">Generar foto nueva</button>
+   <button onClick={()=>void generate()} disabled={!selected||busy||pending||(!cloud&&connected!==true)} className="bg-teal-700 rounded p-3 disabled:opacity-40">{cloud?'Generar pieza en la nube':'Generar foto nueva'}</button>
    <label className="rounded border border-cyan-600 p-2">
     Usar foto propia
     <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!selected||busy||pending} className="block mt-1 text-sm max-w-full"

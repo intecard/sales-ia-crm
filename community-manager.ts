@@ -8,6 +8,7 @@ import { hasDiscount, hasUnlistedPrice } from './advertising-agent.ts';
 import { makeContent, planMonth, rdDay, sha, COMMUNITY_ROLLING_HORIZON_DAYS, COMMUNITY_SCHEDULE_MODE, contentHash, communityPublicCopy, SOCIAL_CHANNELS, type SocialChannel, type CommunityPayload } from './community-plan.ts';
 import { renderCommunityVideo, storeCommunityAsset } from './community-media.ts';
 import type { NativeFlyerEngine } from './native-flyer-engine.ts';
+import type {CloudCommunityStudio} from './community-cloud-studio.ts';
 import { isPublishableFlyer, flyerOffer } from './community-flyer-offer.ts';
 import {courseFamily} from './community-course-topics.ts';
 import type { CommunityPublisher } from './community-publisher.ts';
@@ -36,7 +37,7 @@ export function isCurrentCommunityJob(row:Pick<CommunityJob,'slot'|'payload'>):b
 }
 export class CommunityManager {
   private running=false;
-  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>&Partial<Pick<CommunityPublisher,'resumeInstagram'>>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>){}
+  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>&Partial<Pick<CommunityPublisher,'resumeInstagram'>>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>,private cloud?:Pick<CloudCommunityStudio,'source'|'compose'>){}
   async settings(){return (await this.store.request('crm_community_settings?id=eq.inteca&limit=1'))[0];}
   async snapshot(){
     // Display due/next works first instead of hiding them behind years of old archived jobs.
@@ -65,10 +66,10 @@ export class CommunityManager {
       totalCatalogCourses:catalog?.courses.length||0,
       scope:'org_inteca_main',
       capabilities:{
-        flyers:'Logo oficial, imagen del curso, nombre completo, inscripción y mensualidad visibles. Cada flyer usa la foto nueva que prepara el motor local del CRM.',
-        verticalVideo:'Hasta 8 reels diarios por red, con fotografía original y logo de INTECA. Un reel diario de Instagram prueba primero con no seguidores; Meta decide si amplía su distribución.',
+        flyers:'El CRM compone en el servidor con logo, imagen del curso, inscripción y mensualidad. Usa una sesión fotográfica aprobada del banco institucional cuando no hay una imagen nueva.',
+        verticalVideo:'Hasta 8 reels diarios por red, con escenas del curso y logo de INTECA. Un reel diario de Instagram prueba primero con no seguidores; Meta decide si amplía su distribución.',
         stories:'Calendario continuo sin caducidad: 1 post, 1 imagen y 8 reels al día en Facebook e Instagram; 1 video estándar en YouTube y 1 guion de INTEQUITO a las 21:00, pendiente de producción profesional',
-        longVideo:'1 MP4 fotográfico diario en YouTube mediante renderizado local, y una segunda cita diaria para INTEQUITO hablando; el segundo video no se publica mientras no exista avatar, voz, derechos y presupuesto aprobado',
+        longVideo:'1 MP4 fotográfico diario en YouTube compuesto en el servidor, y un guion separado para INTEQUITO hablando, pendiente de producción profesional.',
         communityReplies:'Ganchos y CTA al 809-643-5502; moderación y respuestas públicas requieren permisos',
         paidPromotion:'Solo propuestas; presupuesto y descuentos requieren aprobación',
         monthlyRotation:'Curso fijo de Autorizaciones Médicas por la mañana y alternancia sin repeticiones consecutivas de los otros programas por la tarde',
@@ -256,8 +257,8 @@ export class CommunityManager {
           if(row.payload.kind==='avatar_video')throw Error('CM_AVATAR_REQUIRES_PROFESSIONAL_RENDER');
           // Explicit opt-in is required before any autonomous local video is published.
           if(['short','promo_video'].includes(row.payload.kind)&&process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS!=='true')throw Error('CM_VIDEO_AUTOPUBLISH_DISABLED');
-          // Don't claim a due piece until its photographic material exists.
-          // Other queued jobs still get a chance to proceed in this tick.
+          // Prefer a new approved photo. Compose from course-matched stock in the
+          // CRM when a generation worker is offline.
           const video=publicationVideo(publication);
           let readyMedia:string|null=null;
           const videoPhoto = video ? await this.nativeFlyers?.videoPhotoKey(publication,row.scheduled_at) : null;
@@ -276,7 +277,21 @@ export class CommunityManager {
             const native=await this.nativeFlyers?.media(publication,row.scheduled_at);
             if(brandedMediaMatches(publication,native))readyMedia=native??null;
           }
-          if(!readyMedia&&!videoKey){
+          let cloudSource:Awaited<ReturnType<CloudCommunityStudio['source']>>=null;
+          if(!readyMedia&&!videoKey&&this.cloud){
+            cloudSource=await this.cloud.source(publication,rdDay(new Date(row.scheduled_at)),row.slot);
+            if(cloudSource){
+              const ending='/'+cloudSource.key+(video?'.mp4':'.jpg');
+              const matches=(url:string|null)=>brandedMediaMatches(publication,url)&&url!.endsWith(ending);
+              if(matches(row.media_url))readyMedia=row.media_url;
+              else {
+                const siblings:Pick<CommunityJob,'media_url'>[]=await this.store.request(
+                  `crm_community_jobs?payload->>assetKey=eq.${row.payload.assetKey}&media_url=not.is.null&select=media_url&limit=8`);
+                readyMedia=siblings.find(s=>matches(s.media_url))?.media_url||null;
+              }
+            }
+          }
+          if(!readyMedia&&!videoKey&&!cloudSource){
             if(row.last_error!=='CM_PHOTO_PENDING')await this.store.request(
               `crm_community_jobs?id=eq.${row.id}&state=eq.queued`,'PATCH',{last_error:'CM_PHOTO_PENDING'});
             continue;
@@ -292,10 +307,13 @@ export class CommunityManager {
           phase='render';
           let mediaUrl=readyMedia;
           if(!mediaUrl){
-            if(!videoPhoto||!videoKey||!this.nativeFlyers)throw Error('CM_PHOTO_PENDING');
-            const bytes=await renderCommunityVideo(publication,await this.nativeFlyers.readVideoPhoto(videoPhoto));
-            phase='storage';
-            mediaUrl=await storeCommunityAsset(videoKey,bytes,true);
+            if(cloudSource&&this.cloud)mediaUrl=await this.cloud.compose(publication,cloudSource);
+            else {
+              if(!videoPhoto||!videoKey||!this.nativeFlyers)throw Error('CM_PHOTO_PENDING');
+              const bytes=await renderCommunityVideo(publication,await this.nativeFlyers.readVideoPhoto(videoPhoto));
+              phase='storage';
+              mediaUrl=await storeCommunityAsset(videoKey,bytes,true);
+            }
           }
           if(mediaUrl!==row.media_url)await this.update(row.id,{media_url:mediaUrl});
           const active=await this.settings();if(!active.enabled||sha(active.destinations)!==sha(settings.destinations))throw Error('CM_PAUSED');

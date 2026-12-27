@@ -145,3 +145,15 @@ export async function rollingCommunityPhoto(
     throw error;
   }
 }
+
+export async function studioArchivePhoto(courseTitle:string,variant:number,root=process.cwd()){
+  const pool=archive[courseFamily(courseTitle)];
+  if(!pool?.length)return null;
+  for(let offset=0;offset<pool.length;offset++){
+    try{
+      return await sharp(await readFile(resolve(root,pool[(variant+offset)%pool.length])),{limitInputPixels:4_000_000})
+        .rotate().resize(960,520,{fit:'cover'}).jpeg({quality:90}).toBuffer();
+    }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  }
+  return null;
+}
