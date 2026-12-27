@@ -9,6 +9,70 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
+test('signed director chat selects Lisa and Mateo and reads a CRM report over the same WhatsApp', async () => {
+  let output = '';
+  const child = spawn(process.execPath, ['-e', `
+    const http = require('node:http');
+    const listen = http.Server.prototype.listen;
+    http.Server.prototype.listen = function(...args) {
+      this.once('listening', () => console.log('TEST_LISTEN ' + this.address().port));
+      return listen.apply(this, args);
+    };
+    const json = data => new Response(JSON.stringify(data));
+    global.fetch = async (url, options = {}) => {
+      const target = new URL(url);
+      if (target.hostname === 'graph.facebook.com') {
+        const body = JSON.parse(options.body);
+        console.log('TEST_OWNER_REPLY ' + JSON.stringify(body));
+        return json({messages:[{id:'wamid.test'}]});
+      }
+      if (target.hostname !== 'supabase.test') throw Error('Unexpected URL ' + target.hostname);
+      if (target.pathname.endsWith('/crm_sales_automation_settings')) return json([{owner_phone:'18097065502'}]);
+      if (target.pathname.endsWith('/crm_sales_followup_metrics')) return json({paid_today:2,payment_pending:3,payment_review:1,human:0});
+      if (target.pathname.endsWith('/crm_community_jobs')) return json([{channel:'facebook',state:'published'}]);
+      return json([]);
+    };
+    require('./dist/server.cjs');
+  `], {cwd:import.meta.dirname,env:{...process.env, NODE_ENV:'production',PORT:'0',GEMINI_API_KEY:'',
+    SUPABASE_URL:'https://supabase.test',SUPABASE_SERVICE_ROLE_KEY:'supabase-test',
+    WHATSAPP_AUTO_REPLY_ENABLED:'true',WHATSAPP_ACCESS_TOKEN:'test-token',WHATSAPP_APP_SECRET:'test-secret',WHATSAPP_PHONE_NUMBER_ID:'business-test'},
+    stdio:['ignore','pipe','pipe']});
+  child.stdout.on('data', b=>{output+=b.toString();});
+  child.stderr.on('data', b=>{output+=b.toString();});
+  const replies=()=>output.split('\n').filter(l=>l.startsWith('TEST_OWNER_REPLY ')).map(l=>JSON.parse(l.slice('TEST_OWNER_REPLY '.length)));
+  async function until(predicate){
+    const deadline=Date.now()+8000;
+    while(!predicate()){
+      if(Date.now()>deadline||child.exitCode!==null)throw Error(output);
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+  }
+  try{
+    await until(()=>/TEST_LISTEN (\d+)/.test(output));
+    const endpoint='http://127.0.0.1:'+output.match(/TEST_LISTEN (\d+)/)[1]+'/api/webhooks/meta/whatsapp';
+    for(const [index,body,pattern] of [
+      [0,'Hola lisa',/^\*Lisa Parkerd/],
+      [1,'publicaciones de hoy',/Lisa Parkerd[\s\S]+facebook: 1 publicado/],
+      [2,'Hola mateo',/^\*Mateo Rivera/],
+      [3,'Dame un informe',/Mateo Rivera[\s\S]+Pagos validados hoy: 2/],
+      [4,'Informe de operaciones',/Informe general de INTECA[\s\S]+facebook: 1 publicado/],
+    ]){
+      const request=await signedPost(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'business-test'},
+          messages:[{id:'owner-'+index,from:'18097065502',type:'text',text:{body}}]}}]}],
+      })});
+      assert.equal(request.status,200);
+      await until(()=>replies().length>index);
+      assert.equal(replies()[index].to,'18097065502');
+      assert.match(replies()[index].text.body,pattern);
+    }
+  } finally{
+    const exited=once(child,'exit');
+    child.kill('SIGTERM');
+    await exited;
+  }
+});
+
 test('compiled webhook replies to BSUID and phone, isolates failures and suppresses duplicates', async () => {
   const sends = [];
   let output = '';

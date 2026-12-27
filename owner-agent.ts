@@ -12,8 +12,9 @@ export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
 const clean = (value: unknown, max = 180) => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, max);
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const HELP = `Sr. Luis Ramírez, soy su asistente de Dirección General de INTECA. Consulto registros reales del CRM.
-Escribe: agentes · resumen · estudiantes · pendientes · revisión · atención · fiscal · grupos.
-Para hablar con un agente: Lisa: publicaciones de hoy. Para volver: dirección.
+Escribe: agentes · informe general · estudiantes · pendientes · revisión · atención · fiscal · grupos.
+Escribe «Hola Lisa» o «Hola Mateo» y sigue hablando con el agente que te salude. «Dirección» vuelve a este menú.
+«A partir de ahora…» guarda un lineamiento para el agente. «Tarea: …» registra un pendiente.
 Para ver más: pendientes 2 (página 2), estudiantes 2, etc.
 Para un caso: ficha ID o cliente 809XXXXXXX. Para pagos validados: pagos validados.
 Instrucciones: pausar ID · reanudar ID · seguimiento ID · matricular ID.
