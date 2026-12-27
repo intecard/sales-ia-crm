@@ -1,5 +1,5 @@
 import {brandedMediaKey, brandedMediaMatches, publicationVideo} from './community-publication-assets.ts';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash,createHmac,randomBytes,randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { flyerPhotoPrompt, hasUsablePhotoDetail, photoFingerprint } from './community-flyer-photography.ts';
 import { renderEditorialImage } from './community-editorial-renderer.ts';
@@ -32,16 +32,35 @@ export class NativeFlyerEngine {
   const offline=!(s.last_seen && Date.now()-Date.parse(s.last_seen)<5*60_000);
   const rendering=recent.some((j:{state:string;expires_at:string})=>['rendering','uploading'].includes(j.state)&&Date.parse(j.expires_at)>Date.now());
   return {enabled:s.enabled,paired:Boolean(s.token_hash),connected:Boolean(s.enabled&&s.token_hash&&s.last_seen&&(!offline||rendering)),
-    lastSeen:s.last_seen,recent,provider:this.cloudStudio?'cloud_composition':'local',cloudStudio:this.cloudStudio,imageCharges:false};
+    lastSeen:s.last_seen,recent,provider:this.hostedEnabled()?'cloud_generation':this.cloudStudio?'cloud_composition':'local',
+    cloudStudio:this.cloudStudio,hostedGeneration:this.hostedEnabled(),imageCharges:false};
  }
  private get cloudStudio(){return this.useCloudStudio&&this.env.CM_CLOUD_STUDIO_ENABLED!=='false';}
+ hostedEnabled(){return this.env.CM_HOSTED_PHOTOS_ENABLED==='true'&&Boolean(this.env.SUPABASE_SERVICE_ROLE_KEY);}
+ async hostedCredential(){
+  if(!this.hostedEnabled())throw Error('NATIVE_FLYER_AUTH');
+  // The GitHub runner never receives this server-only credential. It proves
+  // its identity with GitHub OIDC; the existing queue then authenticates
+  // each claim/lease using a stable, domain-specific internal key.
+  const token=createHmac('sha256',this.env.SUPABASE_SERVICE_ROLE_KEY!)
+    .update('inteca:community:hosted-photo-worker:v1').digest('base64url');
+  const [row]=await this.store.request('crm_flyer_engine_settings?id=eq.inteca&select=enabled,token_hash');
+  if(!row)throw Error('NATIVE_FLYER_NOT_CONFIGURED');
+  if(!row.enabled||row.token_hash!==hash(token)){
+    const updated=await this.store.request('crm_flyer_engine_settings?id=eq.inteca','PATCH',{enabled:true,token_hash:hash(token),last_seen:null});
+    if(updated.length!==1)throw Error('NATIVE_FLYER_NOT_CONFIGURED');
+  }
+  return token;
+ }
  async pair(){
+  if(this.hostedEnabled())throw Error('NATIVE_FLYER_HOSTED');
   const token=randomBytes(32).toString('base64url');
   const rows=await this.store.request('crm_flyer_engine_settings?id=eq.inteca','PATCH',{token_hash:hash(token),enabled:true,last_seen:null});
   if(rows.length!==1)throw Error('NATIVE_FLYER_NOT_CONFIGURED');
   return {token};
  }
  async disconnect(){
+  if(this.hostedEnabled())throw Error('NATIVE_FLYER_HOSTED');
   await this.store.request('crm_flyer_engine_settings?id=eq.inteca','PATCH',{token_hash:null,enabled:false,last_seen:null});
  }
  async claim(token:string){

@@ -3,6 +3,7 @@ import express,{Router} from 'express';
 import {rateLimit} from 'express-rate-limit';
 import {z} from 'zod';
 import {NativeFlyerEngine,workerCredential} from './native-flyer-engine.ts';
+import {validHostedPhotoWorker} from './community-hosted-worker-auth.ts';
 
 const lease = z.object({asset:z.string().regex(/^[a-f0-9]{32}$/),lease:z.string().uuid()}).strict();
 const errorList=['RENDER_FAILED','RENDER_TIMEOUT','OUTPUT_INVALID'] as const;
@@ -67,9 +68,15 @@ export function nativeFlyerAdminRouter(engine:NativeFlyerEngine){
 export function nativeFlyerWorkerRouter(engine:NativeFlyerEngine){
  const router=Router();
  router.use(rateLimit({limit:40,windowMs:60_000,standardHeaders:'draft-8',legacyHeaders:false}));
- router.use((req,res,next)=>{
+ router.use(async(req,res,next)=>{
    res.set('Cache-Control','no-store');
-   const token=workerCredential(req.get('Authorization'));
+   const auth=req.get('Authorization');
+   let token:string|undefined;
+   if(engine.hostedEnabled()){
+     if(!await validHostedPhotoWorker(auth))return reply(res,401,'NATIVE_FLYER_AUTH');
+     try{token=await engine.hostedCredential();}
+     catch{return reply(res,503,'NATIVE_FLYER_UNAVAILABLE');}
+   }else token=workerCredential(auth);
    if(!token)return reply(res,401,'NATIVE_FLYER_AUTH');
    res.locals.nativeFlyerToken=token;
    next();

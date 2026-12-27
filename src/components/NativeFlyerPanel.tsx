@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import {fetchSnapshot} from '../lib/snapshot-subscription';
 
 const base='/api/advertising/community/photos/local';
-type Engine={enabled:boolean;paired:boolean;connected:boolean;lastSeen?:string|null;recent:Array<{state:string;scheduled_at:string;error_code:string|null}>};
+type Engine={enabled:boolean;paired:boolean;connected:boolean;hostedGeneration?:boolean;cloudStudio?:boolean;lastSeen?:string|null;recent:Array<{state:string;scheduled_at:string;error_code:string|null}>};
 const states:Record<string,string>={rendering:'Generando foto',uploading:'Armando flyer',ready:'Foto lista',failed:'Foto no disponible'};
 export function NativeFlyerPanel(){
  const [engine,setEngine]=useState<Engine|null>(null);
@@ -29,19 +29,20 @@ export function NativeFlyerPanel(){
   }catch(e){setNotice(e instanceof Error?e.message:'No se pudo guardar el cambio.');}
   finally{setBusy(false);}
  }
- const status=!engine?'Estado no disponible':engine.connected?'Equipo conectado':engine.paired?'Esperando al equipo':'Falta enlazar un equipo';
+ const status=!engine?'Estado no disponible':engine.hostedGeneration?'Generación programada':engine.cloudStudio?'Estudio en la nube':engine.connected?'Equipo conectado':engine.paired?'Esperando al equipo':'Falta enlazar un equipo';
  const recent=engine?.recent.slice(0,5)??[];
  return <div className="rounded-lg border border-slate-600 p-3 text-sm text-slate-200 space-y-2">
   <div className="flex flex-wrap items-center justify-between gap-2">
-   <p className="font-semibold">Generador local de fotos</p>
+   <p className="font-semibold">{engine?.hostedGeneration?'Generador de fotos en la nube':'Generador de fotos y banco visual'}</p>
    <span className="rounded-full bg-slate-800 px-3 py-1 text-cyan-200">{status}</span>
   </div>
-  <p>El equipo de INTECA genera una foto nueva por pieza sin pagar por imagen. El CRM comprueba que tenga detalle antes de colocar el logo oficial y los datos del curso y publicar dentro de su horario.</p>
-  {engine?.paired && !engine.connected && <p role="status" className="text-amber-200">
+  <p>{engine?.hostedGeneration?'El CRM encarga fotos nuevas al generador en la nube. Si una imagen no llega a tiempo o no pasa el control de nitidez, el calendario puede usar una foto del banco del curso. No necesitas dejar la PC encendida.':'El CRM puede generar piezas en la nube con el banco visual del curso, incluso cuando no está conectado el generador local.'}</p>
+  {engine?.hostedGeneration&&engine.lastSeen&&<p>Último contacto del generador: {new Date(engine.lastSeen).toLocaleString('es-DO',{timeZone:'America/Santo_Domingo'})}.</p>}
+  {!engine?.hostedGeneration && engine?.paired && !engine.connected && <p role="status" className="text-amber-200">
    {engine.lastSeen ? `Última conexión del generador: ${new Date(engine.lastSeen).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' })}. ` : ''}
-   Abre el generador en la PC enlazada. Mientras no haya una foto nueva, las publicaciones pendientes esperan.
+   El equipo local es opcional para las piezas cubiertas por el banco visual.
   </p>}
-  <div className="flex flex-wrap gap-2">
+  {!engine?.hostedGeneration&&<><div className="flex flex-wrap gap-2">
    <a href={base+'/download/windows'} className="rounded border border-slate-600 px-3 py-2 text-white">Descargar generador fotográfico para Windows (D:)</a>
    <button type="button" onClick={()=>void action('pair')} disabled={busy||!engine}
     className="rounded bg-cyan-700 px-3 py-2 text-white disabled:opacity-50">{engine?.paired?'Crear un nuevo código':'Crear código de enlace'}</button>
@@ -61,7 +62,7 @@ export function NativeFlyerPanel(){
     <li>El instalador usa el enlace anterior. Si no lo encuentra, pega el código en la ventana que se abre.</li>
     <li>Deja el disco D: conectado y la PC sin suspender. El generador inicia al entrar a Windows y el CRM prepara sus propias publicaciones.</li>
    </ol>
-  </details>
+  </details></>}
   {notice&&<p role="status" className="text-cyan-200">{notice}</p>}
   {recent.length>0&&<div className="space-y-1 border-t border-slate-700 pt-2">
     <p className="font-semibold">Próximas fotos</p>
