@@ -29,6 +29,7 @@ export function nativeFlyerAdminRouter(engine:NativeFlyerEngine){
     NATIVE_FLYER_TOO_SIMILAR:'Esta foto se parece demasiado a otra ya utilizada. Selecciona una distinta.',
     NATIVE_FLYER_INVALID_IMAGE:'Usa una foto horizontal JPG, WebP o PNG nítida, de al menos 640 × 360 y hasta 4 MB.',
     NATIVE_FLYER_COURSE:'Elige un curso con duración y precios verificados en el catálogo.',
+    NATIVE_FLYER_NO_CLOUD_PHOTO:'El banco en la nube aún no tiene una foto para este curso. Puedes subir una foto propia.',
     NATIVE_FLYER_NOT_FOUND:'Esta pieza no está disponible.',
    };
    return reply(res,code==='NATIVE_FLYER_NOT_FOUND'?404:409,messages[code]||'No se pudo preparar la fotografía. Revisa la conexión y el almacenamiento.');
