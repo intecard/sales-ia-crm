@@ -1,0 +1,29 @@
+name: INTECA - Generación fotográfica en la nube
+on:
+  schedule:
+    - cron: "17 2,8,14,20 * * *"
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inteca-cloud-photos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: inteca-cloud-photo-worker
+  cancel-in-progress: false
+jobs:
+  render-photos:
+    if: github.repository == 'intecard/sales-ia-crm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/inteca-model
+          key: inteca-photo-linux-addada6-hyper-q4-04b3a83f-v1
+      - name: Generate verified photos for the CRM queue
+        run: python3 workers/inteca_flyer_images/inteca_fotos_cloud.py
