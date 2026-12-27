@@ -3,6 +3,7 @@ import type { SalesFollowupAgent } from './sales-followup.ts';
 import type { EnrollmentAgent, Enrollment } from './enrollment-agent.ts';
 import type { WhatsAppRecipient } from './whatsapp-routing.ts';
 import type { WhatsAppGroups } from './whatsapp-groups.ts';
+import type {OwnerWhatsAppTeam} from './owner-whatsapp-team.ts';
 
 export const INTECA_CEO_WHATSAPP = '18097065502';
 export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
@@ -11,7 +12,8 @@ export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
 const clean = (value: unknown, max = 180) => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, max);
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const HELP = `Sr. Luis Ramírez, soy su asistente de Dirección General de INTECA. Consulto registros reales del CRM.
-Escribe: resumen · estudiantes · pendientes · revisión · atención · fiscal · grupos.
+Escribe: agentes · resumen · estudiantes · pendientes · revisión · atención · fiscal · grupos.
+Para hablar con un agente: Lisa: publicaciones de hoy. Para volver: dirección.
 Para ver más: pendientes 2 (página 2), estudiantes 2, etc.
 Para un caso: ficha ID o cliente 809XXXXXXX. Para pagos validados: pagos validados.
 Instrucciones: pausar ID · reanudar ID · seguimiento ID · matricular ID.
@@ -43,7 +45,7 @@ export function ownerCommand(text: string) {
   return {action:'ayuda',key:'',page:1};
 }
 export class OwnerAgent {
-  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent, private groups?: Pick<WhatsAppGroups,'ownerCommand'>) {}
+  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent, private groups?: Pick<WhatsAppGroups,'ownerCommand'>,private team?: Pick<OwnerWhatsAppTeam,'respond'>) {}
   async isOwner(recipient: WhatsAppRecipient) {
     if (!isDirectorNumber(recipient) || !this.store.configured()) return false;
     const settings = await this.followup.settings();
@@ -55,6 +57,8 @@ export class OwnerAgent {
     const groupsReply = await this.groups?.ownerCommand(messageId,text);
     if(groupsReply!==undefined)return groupsReply;
     const cmd = ownerCommand(text);
+    const teamReply=await this.team?.respond(recipient.id,messageId,text,cmd.action==='ayuda'&&!/^(?:ayuda|menu|menú|comandos)[.!\s]*$/i.test(text.trim()));
+    if(teamReply!==undefined)return teamReply;
     if (cmd.action === 'ayuda') return HELP;
     if (cmd.action === 'resumen') {
       const [m, settings, priorityRows, ownerRows] = await Promise.all([
