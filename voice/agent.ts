@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { VOICE_SALES_MANDATE, VOICE_PROFILE, voiceGreeting } from '../src/data/voice-sales.ts';
 import { hasDiscount, hasUnlistedPrice } from '../advertising-agent.ts';
 import { findCourses, type CatalogStore, type Catalog } from '../whatsapp-catalog.ts';
+import { CLASS_SCHEDULE_POLICY } from '../academic-schedule.ts';
 import { PHONE, VoiceProvider } from './provider.ts';
 type Store={request:(r:string,m?:string,b?:unknown)=>Promise<any>;get?:(k:string)=>Promise<any>;inbound?:(...args:any[])=>Promise<any>};
 export type VoiceSettings={organization_id:string;company_name:string;enabled:boolean;auto_queue:boolean;from_number:string;transfer_number:string;timezone:string;start_hour:number;end_hour:number;max_calls_day:number;max_seconds:number;daily_reserve_usd:number;per_call_reserve_usd:number;costs_authorized:boolean;relay_terms_confirmed:boolean;catalog:string};
@@ -37,7 +38,7 @@ export class VoiceSalesAgent {
   // Latest owner-confirmed course changes in this session take precedence for voice.
   const courses=c.courses.map(course=>{const title=norm(course.title);const months=/promoci[oó]n de salud|promotor de salud/.test(title)?6:/promoci[oó]n de seguros|promotor de seguros/.test(title)?5:0;if(!months)return course;const duration=`${months} meses`,investment=`Inscripción RD$2,500; mensualidad RD$2,000; total estimado RD$${(2500+months*2000).toLocaleString('en-US')} (${months} mensualidades).`;return {...course,duration,investment,text:course.text.replace(course.duration,duration).replace(course.investment,investment)};});return {...c,courses};}
  async knowledge(org:string){if(org!=='org_inteca_main'){const s=await this.settings(org);if(!s?.catalog.trim())throw Error('VOICE_CATALOG');return s.catalog;}
-  const c=await this.voiceCatalog();return JSON.stringify({courses:c.courses,generalSchedule:c.generalSchedule,specialSchedules:c.specialSchedules,payments:c.payments,officialSite:'https://www.inteca.com.do',ownerConfirmedUpdates:'Promotor de Salud: 6 meses; Promotor de Seguros de Salud: 5 meses. Inscripción RD$2,500; mensualidad RD$2,000, confirmados el 25/10/2026.'});}
+  const c=await this.voiceCatalog();return JSON.stringify({courses:c.courses,generalSchedule:c.generalSchedule,specialSchedules:c.specialSchedules,classSchedulePolicy:CLASS_SCHEDULE_POLICY,payments:c.payments,officialSite:'https://www.inteca.com.do',ownerConfirmedUpdates:'Promotor de Salud: 6 meses; Promotor de Seguros de Salud: 5 meses. Inscripción RD$2,500; mensualidad RD$2,000, confirmados el 25/10/2026.'});}
  async customerContext(org:string,contact:any):Promise<CustomerContext>{
   if(contact.organization_id!==org)throw Error('VOICE_CONTEXT');
   let lead:any;let memory:any;

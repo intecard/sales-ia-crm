@@ -55,6 +55,8 @@ import { SalesStore, salesSignal, salesReply, SALES_RULES, issueSalesSession, ve
 import { whatsAppGenerationConfig, parseWhatsAppAnswer, splitWhatsAppText } from './whatsapp-ai';
 
 import { CatalogStore, catalogReply, catalogPaymentReply, catalogFallback, catalogPrompt, rememberCatalogCourse, unavailableCatalog, findCourses } from './whatsapp-catalog';
+import { CLASS_SCHEDULE_POLICY } from './academic-schedule';
+import { correctStoredNursingSchedule } from './catalog-storage-correction';
 
 import { EnrollmentAgent, ENROLLMENT_ERRORS, enrollmentError, welcomeText } from './enrollment-agent';
 import { adPlanSchema } from './advertising-plans';
@@ -63,6 +65,7 @@ import { AdvertisingAgent, ProviderAccessError, googleAdsAccessHelp, GOOGLE_ADS_
 dotenv.config();
 const whatsAppCatalog = new CatalogStore();
 void whatsAppCatalog.get();
+void correctStoredNursingSchedule(process.env).catch(() => console.warn('Catalog source correction unavailable; academic policy remains active in the CRM.'));
 const salesStore = new SalesStore(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const gatewayPrecontract=new GatewayPrecontract(salesStore);
 void salesStore.verify();
@@ -416,6 +419,7 @@ async function buildAgentKnowledgePrompt(scope: string) {
   return `
 BASE DE CONOCIMIENTO INSTITUCIONAL PARA TODOS LOS AGENTES DE INTECA
 Alcance de uso: ${scope}.
+Política de clases vigente: ${CLASS_SCHEDULE_POLICY}
 
 ${catalog ? catalogPrompt(catalog) : 'CATÁLOGO OFICIAL NO DISPONIBLE: no cotices precios, horarios ni duración desde memoria. Indica el bloqueo y solicita verificación del catálogo; puedes preparar estructura y preguntas sin inventar datos.'}
 
@@ -507,9 +511,9 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
     return facts ? { reply: `${facts.reply}\n\n${payment.reply}`, awaiting: payment.awaiting } : payment;
   }
   if (pricingAnswer) return pricingAnswer;
-  const coaching = salesCoachingReply(catalog, conversation, userMessage, salesState);
-  if (coaching) return coaching;
   const factualAnswer = catalogReply(catalog, conversation, userMessage);
+  const coaching = salesCoachingReply(catalog, conversation, userMessage, salesState);
+  if (coaching && (!factualAnswer || !/horario|turno|clases|pasant[ií]a|s[aá]bado|domingo/i.test(userMessage))) return coaching;
   if (factualAnswer) return offerEnrollmentNextStep(factualAnswer, conversation, userMessage, salesState);
   const closingStep = tamEnrollmentGuide(catalog, conversation, userMessage, salesState);
   if (closingStep) return closingStep;

@@ -32,9 +32,9 @@ export function rememberUser(conversation: Conversation, text: string, id: strin
   if (directEnrollment || (/\b(?:como me (?:inscribo|matriculo)|(?:quiero|quisiera|deseo|voy a|puedo|necesito)\b.{0,20}(?:inscribirme|matricularme|inscripcion|matricula)|(?:inscribanme|matriculenme))\b/.test(lower)
       && !/\b(?:no|todavia no|aun no)\b.{0,20}(?:quiero|deseo|puedo|me voy a|voy a)/.test(lower))) facts.wantsEnrollment = true;
   if (isPaymentQuestion(text) || (conversation.awaiting === 'payment' && /^(sí|si|claro|por favor)[.!\s]*$/i.test(text))) facts.paymentRequested = true;
-  const days = [...lower.matchAll(/\b(sabados?|domingos?|lunes|martes|miercoles|jueves|viernes)\b/g)].map(match => match[1].replace(/^(sabado|domingo)s$/, '$1'));
+  const days = [...new Set([...lower.matchAll(/\b(sabados?|domingos?|lunes|martes|miercoles|jueves|viernes)\b/g)].map(match => match[1].replace(/^(sabado|domingo)s$/, '$1')))];
   const period = lower.match(/\b(tarde|noche|manana)\b/)?.[1];
-  if ((days.length || period) && !/[?¿]/.test(text) && !/\b(no|ningun)\b/.test(lower)) {
+  if (days.length <= 1 && (days.length || period) && !/[?¿]/.test(text) && !/\b(no|ningun)\b/.test(lower)) {
     const oldPeriod = facts.schedule?.match(/tarde|noche|manana/)?.[0];
     const oldDay = facts.schedule?.replace(/\s*(tarde|noche|manana)/g, '').trim();
     facts.schedule = [days.length ? days.join(', ') : oldDay, period || oldPeriod].filter(Boolean).join(' ');

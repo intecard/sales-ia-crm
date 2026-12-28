@@ -20,12 +20,34 @@ test('uses current catalog for course list, price, exact schedules and unconfirm
   const sunday = catalogReply(catalog, chat, 'Horario domingo')!.reply;
   assert.doesNotMatch(sunday, /7:00–9:00/);
   const nursing = catalogReply(catalog, chat, 'Horario de enfermería')!.reply;
-  assert.match(nursing, /únicamente sábados o domingos/); assert.doesNotMatch(nursing, /7:00|2:00/);
+  assert.match(nursing, /únicamente los sábados/); assert.doesNotMatch(nursing, /domingo|7:00|2:00/);
   const billing = catalogReply(catalog, chat, 'Cuánto dura Facturación')!.reply;
   assert.match(billing, /pendiente de confirmación/); assert.doesNotMatch(billing, /5 meses/);
   assert.match(catalogReply(catalog, chat, 'Cuales tienen?')!.reply, /Facturación/);
   assert.equal(chat.facts.course, 'Farmacología Aplicada para Visitadores Médicos');
   assert.doesNotMatch(catalogPrompt(catalog), /docs\/knowledge/);
+});
+
+test('the schedule policy resolves both catalog versions and handles weekend questions without changing course duration', () => {
+  const catalog = parseCatalog(fixture), chat = newConversation();
+  const prompt = catalogPrompt(catalog);
+  assert.doesNotMatch(prompt, /sábados (?:o|y) domingos/);
+  const general = catalogReply(catalog, chat, '¿Son sábados y domingos o sábados o domingos?')!.reply;
+  assert.match(general, /un solo día a la semana/);
+  assert.match(general, /Enfermería se imparten únicamente los sábados/);
+  rememberCatalogCourse(catalog, chat, 'Autorizaciones');
+  const reply = catalogReply(catalog, chat, 'Haciéndola los sábados y domingos al mismo tiempo, ¿cuánto dura?')!.reply;
+  assert.match(reply, /Duración: 5 meses/);
+  assert.match(reply, /un solo día a la semana/);
+  assert.match(reply, /duración del curso no cambia/);
+  rememberUser(chat, 'Prefiero los sábados y domingos', 'two-days', false);
+  assert.equal(chat.facts.schedule, undefined);
+  rememberUser(chat, 'Quiero Enfermería los domingos', 'switched', false);
+  rememberCatalogCourse(catalog, chat, 'Quiero Enfermería los domingos');
+  assert.equal(chat.facts.schedule, '');
+  assert.match(catalogReply(catalog, chat, 'Domingo')!.reply, /únicamente los sábados/);
+  assert.match(catalogReply(catalog, chat, '¿Puedo hacer la pasantía el sábado?')!.reply, /confirmar los días y horarios por separado/);
+  assert.match(catalogReply(catalog, chat, 'Dame toda la información de Enfermería')!.reply, /únicamente los sábados/);
 });
 
 test('mixed name and question continues the selected course without a greeting reset', () => {
