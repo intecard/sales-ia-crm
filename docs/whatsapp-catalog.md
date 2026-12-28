@@ -6,6 +6,8 @@ El servidor descarga el TXT público, sin credenciales de Storage, al arrancar y
 
 El formato mantiene encabezados numerados de cursos, campos `Duración:`, `Modalidad:`, `Inversión:` y `Horario:`, y la sección `Horarios de clases`. Los campos y horarios comunes se extraen directamente para las consultas habituales. Enfermería usa su excepción específica. Duraciones pendientes, modalidades según apertura y disponibilidad de grupos se comunican sin asumir datos. Las preguntas adicionales reciben el catálogo completo, sin las antiguas guías locales contradictorias.
 
+Política académica: las clases son un día por semana, en un horario disponible. Auxiliar de Enfermería se imparte exclusivamente los sábados en un solo turno. La elección no cambia la duración. Los días de pasantía se confirman por separado.
+
 La caché es de 60 segundos y las descargas tienen un límite de 8 segundos / 180 KB. Si una actualización falla, el agente evita citar precios antiguos y comunica que no puede consultar los datos actuales. Se reintenta después de 10 segundos. La memoria del contacto continúa en Supabase, separada de esta caché del catálogo.
 
 ## Pagos
