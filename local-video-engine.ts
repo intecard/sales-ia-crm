@@ -8,6 +8,7 @@ import { IntequitoReferenceStore } from './intequito-reference-store.ts';
 import { contentHash, communityPublicCopy, sha, type CommunityPayload } from './community-plan.ts';
 import { hasDiscount, hasUnlistedPrice } from './advertising-agent.ts';
 import type { CatalogStore } from './whatsapp-catalog.ts';
+import {allowsCampaignPiece,type CourseCampaign} from './course-campaign.ts';
 
 type Store={request:(resource:string,method?:string,body?:unknown)=>Promise<any>};
 export type LocalVideoJob={
@@ -28,7 +29,7 @@ const safeEnv=(env:NodeJS.ProcessEnv)=>Boolean(env.SUPABASE_URL?.startsWith('htt
 const bucket='crm-local-videos';
 export class LocalVideoEngine {
   private reference:IntequitoReferenceStore;
-  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env:NodeJS.ProcessEnv=process.env,private fetcher:typeof fetch=fetch){
+  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env:NodeJS.ProcessEnv=process.env,private fetcher:typeof fetch=fetch,private campaign?:()=>Promise<CourseCampaign|null>){
     this.reference=new IntequitoReferenceStore(store,env,fetcher);
   }
   isConfigured(){return safeEnv(this.env);}
@@ -92,6 +93,7 @@ export class LocalVideoEngine {
     if(!row||row.state!=='brief'||!row.payload?.script||
        row.payload.script.actor!=='INTEQUITO'||!['short','promo_video'].includes(row.payload.kind))throw Error('LOCAL_UNAPPROVED_SCRIPT');
     if(contentHash(row.payload)!==row.content_hash)throw Error('LOCAL_SCRIPT_CHANGED');
+    if(this.campaign&&!allowsCampaignPiece(await this.campaign(),row.payload))throw Error('LOCAL_CATALOG_CHANGED');
     const catalog=await this.catalog.get();
     const course=catalog?.courses.find(c=>c.title===row.payload.courseTitle);
     if(!catalog||catalog.hash!==row.payload.catalogHash||!course||
@@ -142,6 +144,13 @@ export class LocalVideoEngine {
     if(!/^[a-zA-Z0-9_-]{1,64}$/.test(workerId))throw Error('LOCAL_WORKER_ID');
     const rows=await this.store.request('rpc/crm_local_video_claim','POST',{p_worker_id:workerId});
     const job=rows?.[0] as LocalVideoJob|undefined;
+    if(job&&this.campaign){
+      const [source]=await this.store.request('crm_community_jobs?id=eq.'+job.community_job_id+'&select=payload');
+      if(!source||!allowsCampaignPiece(await this.campaign(),source.payload)){
+        await this.update(job.id,job.claim_token!,job.progress,'LOCAL_CATALOG_CHANGED');
+        return null;
+      }
+    }
     return job?{id:job.id,script:job.script,claimToken:job.claim_token,engine:'wan2.2-comfyui',output:'mp4'}:null;
   }
   async update(workerJobId:string,claimToken:string,progress:number,errorCode?:string){

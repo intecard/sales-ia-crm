@@ -12,6 +12,7 @@ import type {CloudCommunityStudio} from './community-cloud-studio.ts';
 import { isPublishableFlyer, flyerOffer } from './community-flyer-offer.ts';
 import {courseFamily} from './community-course-topics.ts';
 import type { CommunityPublisher } from './community-publisher.ts';
+import {allowsCampaignPiece,campaignIsOpen,type CourseCampaign} from './course-campaign.ts';
 type Store={request:(r:string,m?:string,b?:unknown)=>Promise<any>};
 export type CommunityJob={id:string;slot:string;channel:SocialChannel;state:string;scheduled_at:string;payload:CommunityPayload;content_hash:string;media_url:string|null;result:any;last_error:string|null;updated_at:string};
 /** Allow a modest 2-hour delivery window for each of the 9am and 5pm
@@ -37,23 +38,28 @@ export function isCurrentCommunityJob(row:Pick<CommunityJob,'slot'|'payload'>):b
 }
 export class CommunityManager {
   private running=false;
-  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>&Partial<Pick<CommunityPublisher,'resumeInstagram'>>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>,private cloud?:Pick<CloudCommunityStudio,'source'|'compose'>){}
+  constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private publisher:Pick<CommunityPublisher,'destination'|'verify'|'publish'|'metrics'>&Partial<Pick<CommunityPublisher,'resumeInstagram'>>, private nativeFlyers?:Pick<NativeFlyerEngine,'media'|'videoPhotoKey'|'readVideoPhoto'>,private cloud?:Pick<CloudCommunityStudio,'source'|'compose'>,private campaign?:()=>Promise<CourseCampaign|null>){}
+  private async checkCampaign(row:CommunityJob){
+    if(this.campaign&&!allowsCampaignPiece(await this.campaign(),row.payload))throw Error('CM_CAMPAIGN_SUPERSEDED');
+  }
   async settings(){return (await this.store.request('crm_community_settings?id=eq.inteca&limit=1'))[0];}
   async snapshot(){
     // Display due/next works first instead of hiding them behind years of old archived jobs.
     const since=new Date(Date.now()-24*60*60*1000).toISOString();
     const visibleUntil=new Date(Date.now()+7*24*60*60*1000).toISOString();
-    const [upcoming,recent,settings,observations,catalog]=await Promise.all([
+    const [upcoming,recent,settings,observations,catalog,campaign]=await Promise.all([
       this.store.request(`crm_community_jobs?slot=like.*:editorial-v8&scheduled_at=gte.${encodeURIComponent(since)}&scheduled_at=lte.${encodeURIComponent(visibleUntil)}&order=scheduled_at.asc&limit=650`),
       this.store.request('crm_community_jobs?state=in.(published,blocked,review_required,missed)&order=updated_at.desc&limit=120'),
       this.settings(),
       this.store.request('crm_community_observations?order=checked_at.desc&limit=100'),
       this.catalog.get(),
+      this.campaign?.()||null,
     ]);
     const all=[...new Map(([] as CommunityJob[]).concat(upcoming,recent).map(j=>[j.id,j])).values()];
-    const jobs:Array<CommunityJob>=all.filter(isCurrentCommunityJob)
+    const matches=(j:CommunityJob)=>isCurrentCommunityJob(j)&&(!campaign||j.payload.courseCampaign?.id===campaign.id);
+    const jobs:Array<CommunityJob>=all.filter(matches)
       .sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at));
-    const historicalJobs=all.filter(j=>!isCurrentCommunityJob(j))
+    const historicalJobs=all.filter(j=>!matches(j))
       .sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)).slice(0,100);
     const day=rdDay(new Date());
     return {
@@ -61,7 +67,9 @@ export class CommunityManager {
       schedule:{mode:COMMUNITY_SCHEDULE_MODE,endsAt:null,horizonDays:COMMUNITY_ROLLING_HORIZON_DAYS,
         dailyJobs:22, standardYouTubeVideos:1, avatarYouTubeBriefs:1,
         avatarAutomaticPublishing:false, localTimeZone:'America/Santo_Domingo'},
-      featuredCourse:catalog?catalog.courses.find(c=>courseFamily(c.title)==='authorizations')?.title||null:null,
+      featuredCourse:campaign?.course_title||(catalog?catalog.courses.find(c=>courseFamily(c.title)==='authorizations')?.title||null:null),
+      campaign:campaign||null,
+      campaignCourses:catalog?.courses.map(c=>c.title)||[],
       campaignMonth:day.slice(0,7),
       totalCatalogCourses:catalog?.courses.length||0,
       scope:'org_inteca_main',
@@ -93,7 +101,8 @@ export class CommunityManager {
   async plan(){
     const settings=await this.settings();if(!settings)throw Error('CM_SETTINGS');
     const catalog=await this.catalog.get();if(!catalog)throw Error('CM_CATALOG');
-    const now=new Date(),today=rdDay(now);
+    const now=new Date(),today=rdDay(now),campaign=await this.campaign?.();
+    if(campaign&&!campaignIsOpen(campaign,today))return;
     // The v8 RPC must be installed before replacing queued legacy pieces.
     let record:any;
     try{record=(await this.store.request('crm_community_calendar_state?id=eq.inteca&limit=1'))?.[0];}
@@ -103,7 +112,7 @@ export class CommunityManager {
     // Require the v8 marker and the daily avatar brief before considering renewal complete.
     if(record.last_planned_day===today&&record.catalog_hash===catalog.hash&&record.creative_version==='v8'){
       const avatarRows=await this.store.request(
-        `crm_community_jobs?slot=like.${encodeURIComponent('v6:'+today+':avatar_video:*:editorial-v8')}&select=id&limit=1`
+        `crm_community_jobs?slot=like.${encodeURIComponent('v6:'+today+':avatar_video:*:editorial-v8')}${campaign?'&payload->courseCampaign->>id=eq.'+campaign.id:''}&select=id&limit=1`
       );
       if(avatarRows?.length)return;
     }
@@ -112,7 +121,7 @@ export class CommunityManager {
     const since=new Date(now.getTime()-7*86400000).toISOString();
     const until=new Date(now.getTime()+31*86400000).toISOString();
     const history=await this.store.request(`crm_community_jobs?or=(slot.like.*:editorial-v8,and(slot.like.*:editorial-v7,state.in.(published,uploaded_private,preparing,executing,review_required)))&scheduled_at=gte.${encodeURIComponent(since)}&scheduled_at=lte.${encodeURIComponent(until)}&order=scheduled_at.asc&limit=1000`);
-    const jobs=diversifyPlan(planMonth(catalog,today),history,catalog).map(item=>{
+    const jobs=diversifyPlan(planMonth(catalog,today,campaign),history,catalog).map(item=>{
       const incomplete=item.payload.kind==='flyer'&&
         (!item.payload.flyerOffer||!isPublishableFlyer(item.payload.flyerOffer));
       return {
@@ -128,11 +137,13 @@ export class CommunityManager {
         content_hash:contentHash(item.payload),
       };
     });
+    if(!jobs.length)return;
     console.info('community_calendar_roll_request',JSON.stringify({
       day:today,planned:jobs.length,avatarPlanned:jobs.filter(j=>j.payload.kind==='avatar_video').length
     }));
-    const inserted=await this.store.request('rpc/crm_community_roll_plan_v8','POST',{
+    const inserted=await this.store.request(this.campaign?'rpc/crm_community_roll_course_campaign':'rpc/crm_community_roll_plan_v8','POST',{
       p_jobs:jobs,p_destinations:destinations,p_day:today,p_catalog_hash:catalog.hash,
+      ...(this.campaign?{p_campaign_id:campaign?.id||null}:{}),
     });
     console.info('community_calendar_roll_result',JSON.stringify({day:today,inserted}));
   }
@@ -141,6 +152,7 @@ export class CommunityManager {
     const rows=await this.store.request(`crm_community_jobs?id=eq.${id}&state=eq.blocked`);
     if(!rows.length)throw Error('CM_STATE');
     const candidate=rows[0] as CommunityJob;
+    await this.checkCampaign(candidate);
     if(!isCurrentCommunityJob(candidate)||candidate.result?.id||candidate.result?.containerId)
       throw Error('CM_LEGACY_OR_UNCERTAIN');
     if(shouldMissCampaignSlot(candidate,new Date()))
@@ -160,6 +172,7 @@ export class CommunityManager {
       try{
         if(!isCurrentCommunityJob(row)||!/^\d{1,40}$/.test(containerId)||
            contentHash(row.payload)!==row.content_hash)throw Error('CM_EXTERNAL_UNKNOWN');
+        await this.checkCampaign(row);
         if(shouldMissCampaignSlot(row,new Date())||Date.now()-Date.parse(row.updated_at)>5*60_000)
           throw Error('CM_PROCESSING_WINDOW_MISSED');
         const current=await this.settings();
@@ -170,6 +183,7 @@ export class CommunityManager {
         const catalog=await this.catalog.get();
         if(!catalog||catalog.hash!==row.payload.catalogHash)throw Error('CM_CATALOG_CHANGED');
         const done=await this.publisher.resumeInstagram(containerId,async()=>{
+          await this.checkCampaign(row);
           // The only successful claim changes the phase before POST media_publish.
           // Worker restarts or another instance cannot send it twice.
           const locked=await this.store.request(
@@ -216,6 +230,7 @@ export class CommunityManager {
         let claimed=false,external=false;
         try{
           if(!isCurrentCommunityJob(row))throw Error('CM_LEGACY_OR_UNCERTAIN');
+          await this.checkCampaign(row);
           if(!SOCIAL_CHANNELS.includes(row.channel))throw Error('CM_CHANNEL');
           if(!settings.destinations?.[row.channel]||settings.destinations[row.channel]!==this.publisher.destination(row.channel))throw Error('CM_DESTINATION_CHANGED');
           const catalog=await this.catalog.get();if(!catalog||catalog.hash!==row.payload.catalogHash)throw Error('CM_CATALOG_CHANGED');
@@ -229,8 +244,8 @@ export class CommunityManager {
             const slot=row.payload.editorialSlot;
             const type=courseFamily(course.title);
             if(!row.slot.startsWith('v6:')||!slot||
-               (slot==='morning'&&type!=='authorizations')||
-               (slot==='afternoon'&&type==='authorizations')||
+               (!row.payload.courseCampaign&&((slot==='morning'&&type!=='authorizations')||
+               (slot==='afternoon'&&type==='authorizations')))||
                !row.payload.flyerOffer||!isPublishableFlyer(row.payload.flyerOffer))
                throw Error('CM_FLYER_COURSE_MISMATCH');
             const expected=publicationOffer;
@@ -318,8 +333,13 @@ export class CommunityManager {
           if(mediaUrl!==row.media_url)await this.update(row.id,{media_url:mediaUrl});
           const active=await this.settings();if(!active.enabled||sha(active.destinations)!==sha(settings.destinations))throw Error('CM_PAUSED');
           const fresh=await this.catalog.get();if(fresh?.hash!==row.payload.catalogHash)throw Error('CM_CATALOG_CHANGED');
+          await this.checkCampaign(row);
           phase='publish';
-          await this.update(row.id,{state:'executing'});external=true;
+          if(this.campaign){
+            const sent=await this.store.request(`crm_community_jobs?id=eq.${row.id}&state=eq.preparing`,'PATCH',{state:'executing',updated_at:new Date().toISOString()});
+            if(sent.length!==1)continue;
+          }else await this.update(row.id,{state:'executing'});
+          external=true;
           const result=await this.publisher.publish(row.channel,publication,mediaUrl!,async (id,flags)=>{
             await this.update(row.id,{result:{containerId:id,...(row.channel==='instagram'?{phase:'instagram_processing',trial:flags?.trial===true,...(flags?.trialRejected?{trialRejected:flags.trialRejected}:{})}:{})},last_error:null});
           });

@@ -12,7 +12,7 @@ export const isDirectorNumber = (recipient: WhatsAppRecipient) =>
 const clean = (value: unknown, max = 180) => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, max);
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const HELP = `Sr. Luis Ramírez, soy su asistente de Dirección General de INTECA. Consulto registros reales del CRM.
-Escribe: agentes · informe general · estudiantes · pendientes · revisión · atención · fiscal · grupos.
+Escribe: campaña actual · agentes · informe general · estudiantes · pendientes · revisión · atención · fiscal · grupos.
 Escribe «Hola Lisa» o «Hola Mateo» y sigue hablando con el agente que te salude. «Dirección» vuelve a este menú.
 «A partir de ahora…» guarda un lineamiento para el agente. «Tarea: …» registra un pendiente.
 Para ver más: pendientes 2 (página 2), estudiantes 2, etc.
@@ -46,7 +46,7 @@ export function ownerCommand(text: string) {
   return {action:'ayuda',key:'',page:1};
 }
 export class OwnerAgent {
-  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent, private groups?: Pick<WhatsAppGroups,'ownerCommand'>,private team?: Pick<OwnerWhatsAppTeam,'respond'>) {}
+  constructor(private store: SalesStore, private followup: SalesFollowupAgent, private enrollment: EnrollmentAgent, private groups?: Pick<WhatsAppGroups,'ownerCommand'>,private team?: Pick<OwnerWhatsAppTeam,'respond'>,private courseCampaign?:(text:string,messageId:string)=>Promise<string|undefined>) {}
   async isOwner(recipient: WhatsAppRecipient) {
     if (!isDirectorNumber(recipient) || !this.store.configured()) return false;
     const settings = await this.followup.settings();
@@ -55,6 +55,8 @@ export class OwnerAgent {
   async respond(recipient: WhatsAppRecipient, messageId: string, text: string, signed = false) {
     if (!signed || !await this.isOwner(recipient)) throw Error('OWNER_UNAUTHORIZED');
     await this.followup.ownerInbound(recipient.id);
+    const campaignReply=await this.courseCampaign?.(text,messageId);
+    if(campaignReply!==undefined)return campaignReply;
     const groupsReply = await this.groups?.ownerCommand(messageId,text);
     if(groupsReply!==undefined)return groupsReply;
     const cmd = ownerCommand(text);
