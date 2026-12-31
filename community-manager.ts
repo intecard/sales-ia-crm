@@ -5,7 +5,7 @@ import {officialCourseEditorial} from './community-course-topics.ts';
 import { growthSummary } from './community-growth.ts';
 import type { CatalogStore } from './whatsapp-catalog.ts';
 import { hasDiscount, hasUnlistedPrice } from './advertising-agent.ts';
-import { makeContent, planMonth, rdDay, sha, COMMUNITY_ROLLING_HORIZON_DAYS, COMMUNITY_SCHEDULE_MODE, contentHash, communityPublicCopy, SOCIAL_CHANNELS, type SocialChannel, type CommunityPayload } from './community-plan.ts';
+import { makeContent, planMonth, rdDay, sha, COMMUNITY_ROLLING_HORIZON_DAYS, COURSE_CAMPAIGN_HORIZON_DAYS, COMMUNITY_SCHEDULE_MODE, contentHash, communityPublicCopy, SOCIAL_CHANNELS, type SocialChannel, type CommunityPayload } from './community-plan.ts';
 import { renderCommunityVideo, storeCommunityAsset } from './community-media.ts';
 import type { NativeFlyerEngine } from './native-flyer-engine.ts';
 import type {CloudCommunityStudio} from './community-cloud-studio.ts';
@@ -64,7 +64,7 @@ export class CommunityManager {
     const day=rdDay(new Date());
     return {
       settings,jobs,historicalJobs,observations,growth:growthSummary(jobs,observations),
-      schedule:{mode:COMMUNITY_SCHEDULE_MODE,endsAt:null,horizonDays:COMMUNITY_ROLLING_HORIZON_DAYS,
+      schedule:{mode:COMMUNITY_SCHEDULE_MODE,endsAt:null,horizonDays:campaign?COURSE_CAMPAIGN_HORIZON_DAYS:COMMUNITY_ROLLING_HORIZON_DAYS,
         dailyJobs:22, standardYouTubeVideos:1, avatarYouTubeBriefs:1,
         avatarAutomaticPublishing:false, localTimeZone:'America/Santo_Domingo'},
       featuredCourse:campaign?.course_title||(catalog?catalog.courses.find(c=>courseFamily(c.title)==='authorizations')?.title||null:null),
@@ -119,7 +119,7 @@ export class CommunityManager {
     const destinations=Object.fromEntries(SOCIAL_CHANNELS.map(c=>[c,this.publisher.destination(c)]));
     const autoVideo=process.env.CM_AUTOPUBLISH_RENDERED_VIDEOS==='true';
     const since=new Date(now.getTime()-7*86400000).toISOString();
-    const until=new Date(now.getTime()+31*86400000).toISOString();
+    const until=new Date(now.getTime()+(campaign?COURSE_CAMPAIGN_HORIZON_DAYS+1:31)*86400000).toISOString();
     const history=await this.store.request(`crm_community_jobs?or=(slot.like.*:editorial-v8,and(slot.like.*:editorial-v7,state.in.(published,uploaded_private,preparing,executing,review_required)))&scheduled_at=gte.${encodeURIComponent(since)}&scheduled_at=lte.${encodeURIComponent(until)}&order=scheduled_at.asc&limit=1000`);
     const jobs=diversifyPlan(planMonth(catalog,today,campaign),history,catalog).map(item=>{
       const incomplete=item.payload.kind==='flyer'&&
