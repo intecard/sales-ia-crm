@@ -1,3 +1,4 @@
+import {formatCampaignDate} from './course-campaign.ts';
 // The institutional lockup is drawn into every still and every frame of a video.
 import { EDITORIAL_PALETTES, editorialText } from './community-editorial-svg.ts';
 import { editorialIllustration, illustrationMotif } from './community-illustration.ts';
@@ -14,7 +15,7 @@ export function openingReelText(creative: NonNullable<CommunityPayload['creative
   ?creative.question:creative.headline;
 }
 
-export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'creative'|'flyerOffer'|'designSeed'>,logo:string,slide=0,photoJpeg?:string){
+export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'creative'|'flyerOffer'|'designSeed'|'courseCampaign'>,logo:string,slide=0,photoJpeg?:string){
  const c=p.creative,o=p.flyerOffer;
  if(!c)throw Error('CM_CREATIVE_MISSING');
  if(!o||!isPublishableFlyer(o)||o.course!==p.courseTitle)throw Error('CM_PUBLICATION_PRICE_MISSING');
@@ -33,6 +34,7 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  const lessonY=imageY+imageH+31;
  const factsY=portrait?1304:1000;
  const details=o.modality?`Duración: ${o.duration} · Modalidad: ${o.modality}`:`Duración: ${o.duration}`;
+ const cohort=p.courseCampaign?'Inicio: '+formatCampaignDate(p.courseCampaign.classes_start,true)+' · Inscripción hasta '+formatCampaignDate(p.courseCampaign.enroll_until,true):'';
  const hookFirst=slide===0&&(p.kind==='short'||p.kind==='promo_video');
  const headline=slide===1?c.topic:slide===2?'Ponlo en práctica':c.headline;
  const body=slide===1?(c.points[1]||c.points[0]):slide===2?c.takeaway:c.points[0];
@@ -61,7 +63,8 @@ export function publicationSvg(p:Pick<CommunityPayload,'kind'|'courseTitle'|'cre
  ${hookFirst?`<g id="course-title">${tx(p.courseTitle,x,lessonY,width,96,40,pal.ink,true)}</g>`:tx(headline,x,lessonY,width,80,34,pal.ink,true)}
  ${tx(body,x,lessonY+(hookFirst?97:79),width,factsY-lessonY-(hookFirst?104:87),28)}
  </g>
- ${tx(details,x,factsY,width,56,26,pal.ink,true)}
+ ${tx(details,x,factsY,width,cohort?28:56,cohort?21:26,pal.ink,true)}
+ ${cohort?tx(cohort,x,factsY+29,width,31,24,pal.ink,true):''}
  <g id="course-prices">
  ${rect(x,factsY+65,width,125,pal.soft,16)}
  <path d="M${x+width/2} ${factsY+80} v93" stroke="${pal.ink}" stroke-opacity=".3" stroke-width="2"/>

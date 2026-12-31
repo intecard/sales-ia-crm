@@ -2,6 +2,7 @@ import type { SalesStore, SalesOpportunity } from './sales-agent.ts';
 import { buildWhatsAppTextPayload, type WhatsAppRecipient } from './whatsapp-routing.ts';
 import { USD_OFFER } from './sales-policy.ts';
 import { INTECA_CEO_WHATSAPP, ownerCase } from './owner-agent.ts';
+import {campaignCohortText,canEnroll,sameCampaignCourse,type CourseCampaign} from './course-campaign.ts';
 
 export interface SalesAutomationSettings {
   id: string;
@@ -78,7 +79,7 @@ export class SalesFollowupAgent {
   }
   private store: SalesStore;
   private env: NodeJS.ProcessEnv;
-  constructor(store: SalesStore, env: NodeJS.ProcessEnv = process.env) {
+  constructor(store: SalesStore, env: NodeJS.ProcessEnv = process.env,private campaign?:()=>Promise<CourseCampaign|null>) {
     this.store = store;
     this.env = env;
   }
@@ -271,9 +272,11 @@ export class SalesFollowupAgent {
       const sales: SalesOpportunity[] = await this.store.request(
         `crm_sales_opportunities?control=neq.opted_out&or=(follow_up_at.lte.${encodeURIComponent(new Date().toISOString())},stage.eq.payment_review,control.eq.human)&order=follow_up_at.asc.nullslast&limit=100`,
       );
+      const campaign=await this.campaign?.();
       for (const sale of sales) {
         if (sale.profile.phone === INTECA_CEO_WHATSAPP) continue;
         await this.notify(sale);
+        if(campaign&&(!canEnroll(campaign)||!sameCampaignCourse(campaign,sale.profile.course)))continue;
         const eligible = followupEligibility(sale);
         if (!['text', 'template'].includes(eligible)) continue;
         const history: Array<{ state: string; sent_at: string | null }> = await this.store.request(
@@ -357,6 +360,11 @@ export class SalesFollowupAgent {
           await update({ state: 'cancelled', last_error: mode });
           return;
         }
+        const campaign=await this.campaign?.();
+        if(campaign&&(!canEnroll(campaign)||!sameCampaignCourse(campaign,sale.profile.course))){
+          await update({state:'cancelled',last_error:'COURSE_CAMPAIGN_CHANGED'});
+          return;
+        }
         const recent: Array<{ state: string; sent_at: string | null }> = await this.store.request(
           `crm_sales_outbox?contact_key=eq.${encodeURIComponent(sale.contact_key)}&kind=eq.followup&id=neq.${job.id}&select=state,sent_at`,
         );
@@ -374,7 +382,7 @@ export class SalesFollowupAgent {
         recipient = sale.profile.whatsappUserId
           ? { kind: 'bsuid', id: sale.profile.whatsappUserId }
           : { kind: 'phone', id: sale.profile.phone! };
-        job.payload.text = followupText(sale, job.strategy);
+        job.payload.text = followupText(sale, job.strategy)+(campaign?' '+campaignCohortText(campaign):'');
       }
       if (!this.env.WHATSAPP_ACCESS_TOKEN || !this.env.WHATSAPP_PHONE_NUMBER_ID)
         throw Error('WHATSAPP_NOT_CONFIGURED');

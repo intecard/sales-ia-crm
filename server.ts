@@ -56,6 +56,8 @@ import { whatsAppGenerationConfig, parseWhatsAppAnswer, splitWhatsAppText } from
 
 import { CatalogStore, catalogReply, catalogPaymentReply, catalogFallback, catalogPrompt, rememberCatalogCourse, unavailableCatalog, findCourses } from './whatsapp-catalog';
 import { CLASS_SCHEDULE_POLICY } from './academic-schedule';
+import {allowsCampaignPiece,campaignDay,campaignError,campaignIsOpen,CampaignService,campaignSchema as courseCampaignSchema,canEnroll,publicCampaignCatalog,sameCampaignCourse,type CourseCampaign} from './course-campaign';
+import {campaignSalesRules,campaignWhatsAppReply} from './campaign-sales';
 import { correctStoredNursingSchedule } from './catalog-storage-correction';
 
 import { EnrollmentAgent, ENROLLMENT_ERRORS, enrollmentError, welcomeText } from './enrollment-agent';
@@ -67,9 +69,11 @@ const whatsAppCatalog = new CatalogStore();
 void whatsAppCatalog.get();
 void correctStoredNursingSchedule(process.env).catch(() => console.warn('Catalog source correction unavailable; academic policy remains active in the CRM.'));
 const salesStore = new SalesStore(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+const courseCampaigns=new CampaignService(salesStore,whatsAppCatalog);
+const currentCourseCampaign=()=>salesStore.configured()?courseCampaigns.current():Promise.resolve(null);
 const gatewayPrecontract=new GatewayPrecontract(salesStore);
 void salesStore.verify();
-const salesFollowup = new SalesFollowupAgent(salesStore);
+const salesFollowup = new SalesFollowupAgent(salesStore,process.env,currentCourseCampaign);
 const salesFollowupTimer = setInterval(() => void salesFollowup.tick(), 60000);
 salesFollowupTimer.unref();
 const enrollmentAgent = new EnrollmentAgent(salesStore);
@@ -78,17 +82,17 @@ setInterval(() => void whatsAppGroups.tick().catch(() => console.warn('WhatsApp 
 if(process.env.RENDER==='true'&&salesStore.configured()){
   void whatsAppGroups.readiness().then(status=>console.info('WhatsApp groups readiness '+JSON.stringify(status)));
 }
-const advertisingAgent = new AdvertisingAgent(salesStore, whatsAppCatalog);
+const advertisingAgent = new AdvertisingAgent(salesStore, whatsAppCatalog,process.env,(...args)=>fetch(...args),currentCourseCampaign);
 const agentConnections = new AgentConnections(advertisingAgent);
 agentConnections.startMonitoring();
 const communityPublisher = new CommunityPublisher(advertisingAgent);
-const nativeFlyerEngine = new NativeFlyerEngine(salesStore, whatsAppCatalog, process.env,fetch,true);
-const communityManager = new CommunityManager(salesStore, whatsAppCatalog, communityPublisher, nativeFlyerEngine, new CloudCommunityStudio());
+const nativeFlyerEngine = new NativeFlyerEngine(salesStore, whatsAppCatalog, process.env,fetch,true,currentCourseCampaign);
+const communityManager = new CommunityManager(salesStore, whatsAppCatalog, communityPublisher, nativeFlyerEngine, new CloudCommunityStudio(),currentCourseCampaign);
 const communityDiagnostics = new CommunityDiagnostics(whatsAppCatalog,communityPublisher);
-const localVideoEngine = new LocalVideoEngine(salesStore, whatsAppCatalog);
+const localVideoEngine = new LocalVideoEngine(salesStore, whatsAppCatalog,process.env,fetch,currentCourseCampaign);
 const intequitoVideoProvider = new IntequitoVideoProvider();
 const heygenVideoProvider = new HeyGenVideoProvider();
-const voiceSalesAgent = new VoiceSalesAgent(salesStore, whatsAppCatalog, new VoiceProvider(), async prompt => { const r=await generateGeminiContentWithFallback(prompt,{responseMimeType:'application/json',httpOptions:{timeout:12000,retryOptions:{attempts:1}},maxOutputTokens:512},true); return r.text||''; });
+const voiceSalesAgent = new VoiceSalesAgent(salesStore, whatsAppCatalog, new VoiceProvider(), async prompt => { const r=await generateGeminiContentWithFallback(prompt,{responseMimeType:'application/json',httpOptions:{timeout:12000,retryOptions:{attempts:1}},maxOutputTokens:512},true); return r.text||''; },currentCourseCampaign);
 const voiceTimer=setInterval(()=>void voiceSalesAgent.tick(),60000);voiceTimer.unref();
 const communityTimer = setInterval(() => { void communityManager.tick().then(() => communityManager.observe()); }, 60000);
 communityTimer.unref();
@@ -106,7 +110,8 @@ const ownerWhatsAppTeam=new OwnerWhatsAppTeam(salesStore,whatsAppConversations,a
   const result=await generateGeminiContentWithFallback(prompt,{temperature:0.25,maxOutputTokens:1536,httpOptions:{timeout:15_000,retryOptions:{attempts:1}}},true);
   return result.text||'';
 },()=>buildAgentKnowledgePrompt('catálogo interno INTECA'),()=>process.env.WHATSAPP_PHONE_NUMBER_ID||'',()=>void communityManager.tick());
-const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent, whatsAppGroups,ownerWhatsAppTeam);
+const ownerAgent = new OwnerAgent(salesStore, salesFollowup, enrollmentAgent, whatsAppGroups,ownerWhatsAppTeam,
+  (text,id)=>courseCampaigns.command(text,id,()=>void communityManager.tick()));
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -415,11 +420,13 @@ function getIntecaAgentKnowledgeBase() {
 }
 
 async function buildAgentKnowledgePrompt(scope: string) {
-  const catalog = await whatsAppCatalog.get();
+  const [base,campaign] = await Promise.all([whatsAppCatalog.get(),currentCourseCampaign()]);
+  const catalog=base&&campaign?publicCampaignCatalog(base,campaign):base;
   return `
 BASE DE CONOCIMIENTO INSTITUCIONAL PARA TODOS LOS AGENTES DE INTECA
 Alcance de uso: ${scope}.
 Política de clases vigente: ${CLASS_SCHEDULE_POLICY}
+${campaign?campaignSalesRules(campaign):''}
 
 ${catalog ? catalogPrompt(catalog) : 'CATÁLOGO OFICIAL NO DISPONIBLE: no cotices precios, horarios ni duración desde memoria. Indica el bloqueo y solicita verificación del catálogo; puedes preparar estructura y preguntas sin inventar datos.'}
 
@@ -477,7 +484,7 @@ function findWhatsAppContactName(event: any, waId: string) {
   return contact?.profile?.name;
 }
 
-async function generateWhatsAppAutoReply(userMessage: string, conversation: Conversation, customerName?: string, hasPhone = false, salesState?: SalesOpportunity) {
+async function generateWhatsAppAutoReply(userMessage: string, conversation: Conversation, customerName?: string, hasPhone = false, salesState?: SalesOpportunity,campaign?:CourseCampaign|null) {
   const policy = salesStore.configured() ? await salesFollowup.settings().catch(() => null) : null;
   const instructions = policy?.payment_instructions?.trim() || process.env.WHATSAPP_PAYMENT_INSTRUCTIONS?.trim() || '';
   const internationalInstructions = policy?.international_payment_instructions?.trim() || '';
@@ -489,7 +496,8 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
   const consentAnswer = salesFollowUpConsentReply(conversation, userMessage, salesState);
   if (consentAnswer) return consentAnswer;
   
-  const originalCatalog = await whatsAppCatalog.get();
+  const base = await whatsAppCatalog.get();
+  const originalCatalog = base&&campaign?publicCampaignCatalog(base,campaign):base;
   const internationalUsd = usesInternationalUsd(conversation);
   const catalog = originalCatalog ? internationalCatalog(originalCatalog, conversation) : null;
   const choseCourseForPayment = conversation.awaiting === 'course' && conversation.facts.paymentRequested && originalCatalog
@@ -530,7 +538,7 @@ async function generateWhatsAppAutoReply(userMessage: string, conversation: Conv
       history: conversation.turns,
     });
     const response = await generateGeminiContentWithFallback(contents, {
-      systemInstruction: `${catalogPrompt(catalog)}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\n${TAM_COMMERCIAL_GUIDE}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nSi el interesado pide los datos de pago, indícale que escriba «Instrucciones de pago» para recibirlos según su curso y moneda. Si pospone su decisión, pregunta si autoriza que le escribamos después.`,
+      systemInstruction: `${catalogPrompt(catalog)}\n\n${campaign?campaignSalesRules(campaign):''}\n\n${CONVERSATION_RULES}\n\n${SALES_RULES}\n${TAM_COMMERCIAL_GUIDE}\nResultados observados: ${salesFollowup.learning()}. Son contexto para mejorar orientación, no garantías ni permiso para cambiar tarifas.\nOferta USD autorizada (solo residentes fuera que pagan USD): ${USD_OFFER}. Si falta residencia o moneda, pregunta, no lo infieras del prefijo telefónico. Las preferencias confirmadas están en rememberedFacts. El precio USD no es el importe DOP acreditado; la revisión bancaria sigue siendo obligatoria.\nSi el interesado pide los datos de pago, indícale que escriba «Instrucciones de pago» para recibirlos según su curso y moneda. Si pospone su decisión, pregunta si autoriza que le escribamos después.`,
       temperature: 0.2,
       maxOutputTokens: 4096,
       responseMimeType: 'application/json',
@@ -635,7 +643,9 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
         const profileName = findWhatsAppContactName(event, recipient.id);
         const conversation = await whatsAppConversations.get(memoryKey);
         if (conversation.turns.some(turn => turn.role === 'assistant' && turn.id === messageId)) return;
-        const previousSale = salesStore.configured() ? await salesStore.get(memoryKey) : undefined;
+        const [previousSale,campaign,catalog] = await Promise.all([
+          salesStore.configured()?salesStore.get(memoryKey):Promise.resolve(undefined),currentCourseCampaign(),whatsAppCatalog.get(),
+        ]);
         if (signed && message.type==='text' && (!previousSale || previousSale.control==='auto')) {
           const groupReply=await whatsAppGroups.privateRequest(recipient,userMessage);
           if(groupReply!==undefined){
@@ -648,12 +658,50 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
         if (previousSale) conversation.facts = { ...previousSale.profile, ...conversation.facts };
         rememberUser(conversation, userMessage, messageId, false);
         rememberSalesPreferences(conversation, userMessage);
-        const catalog = await whatsAppCatalog.get();
-        rememberCatalogCourse(catalog, conversation, userMessage);
+        const priorCourse=previousSale?.profile.course;
+        const retained=Boolean(campaign&&priorCourse&&previousSale&&(
+          ['payment_review','won'].includes(previousSale.stage)||
+          ['payment_pending','enrollment'].includes(previousSale.stage)&&!sameCampaignCourse(campaign,priorCourse)));
+        const previewSignal=salesSignal(userMessage,conversation,message.type);
+        const statusOnly=Boolean(previousSale&&(
+          previewSignal==='payment_review'||/comprobante|estado.{0,15}(pago|inscrip)|pago anterior|matr[ií]cula existente|acceso.*campus/i.test(userMessage)
+        ));
+        let campaignAnswer:ReturnType<typeof campaignWhatsAppReply>=null;
+        if(campaign&&!statusOnly&&!['payment_review','human','opted_out'].includes(previewSignal)){
+          const offer=campaignWhatsAppReply(campaign,catalog,conversation,userMessage,retained&&previousSale?.stage!=='won');
+          if(offer&&(!canEnroll(campaign)||retained||catalog&&findCourses(catalog,userMessage).some(course=>!sameCampaignCourse(campaign,course.title)))){
+            const settings=await salesStore.settings();
+            if(settings?.enabled&&(!previousSale||previousSale.control==='auto')&&(await currentCourseCampaign())?.id===campaign.id){
+              for(const chunk of splitWhatsAppText(offer.reply))await sendWhatsAppTextMessage(recipient,chunk);
+              rememberReply(conversation,offer.reply,offer.awaiting,messageId);
+              await whatsAppConversations.save(memoryKey,conversation);
+              processedWhatsAppMessageIds.add(messageId);
+            }
+            return;
+          }
+          campaignAnswer=offer;
+        }
+        if(campaign){
+          if(retained||statusOnly&&priorCourse){
+            conversation.facts.course=priorCourse;
+            conversation.facts.lastDiscussedCourse=priorCourse;
+          }else if(!['payment_review','human','opted_out'].includes(previewSignal)){
+            const rememberedCourse=conversation.facts.course;
+            if(rememberedCourse&&!sameCampaignCourse(campaign,rememberedCourse)){
+              conversation.facts.schedule=undefined;
+              conversation.facts.paymentRequested=undefined;
+            }
+            conversation.facts.course=campaign.course_title;
+            conversation.facts.lastDiscussedCourse=campaign.course_title;
+            rememberCatalogCourse(catalog?publicCampaignCatalog(catalog,campaign):null,conversation,userMessage);
+          }
+        }else rememberCatalogCourse(catalog, conversation, userMessage);
         await whatsAppConversations.save(memoryKey, conversation);
         const customerName = conversation.facts.fullName || profileName;
         let sale: SalesOpportunity | undefined;
-        const signal = salesSignal(userMessage, conversation, message.type);
+        const calculatedSignal=salesSignal(userMessage,conversation,message.type);
+        const signal=campaign&&(!canEnroll(campaign)||!sameCampaignCourse(campaign,conversation.facts.course))&&
+          ['enrollment','payment_pending'].includes(calculatedSignal)?'interested':calculatedSignal;
         if (salesStore.configured()) {
           const settings = await salesStore.settings();
           sale = await salesStore.inbound(memoryKey, messageId, userMessage, {
@@ -663,7 +711,8 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
             await salesStore.request(`crm_sales_opportunities?contact_key=eq.${memoryKey}`, 'PATCH', { expected_amount: null });
             sale.expected_amount = null;
           }
-          if (settings?.enabled && sale.control === 'auto' && (sale.stage === 'enrollment' || sale.stage === 'payment_pending')) {
+          if (settings?.enabled && sale.control === 'auto' && (sale.stage === 'enrollment' || sale.stage === 'payment_pending')&&
+              (!campaign||(canEnroll(campaign)&&sameCampaignCourse(campaign,sale.profile.course)))) {
             const inboundSale = sale;
             sale = await salesStore.applyCatalogQuote(inboundSale, catalog).catch(() => inboundSale);
           }
@@ -702,7 +751,11 @@ async function processWhatsAppInboundMessages(messages: any[], event: any, signe
           const enrollment = await enrollmentAgent.get(memoryKey);
           if (enrollment?.campus_status === 'active' && /matr[ií]cul|inscrip|acceso|campus|pago|curso/i.test(userMessage)) enrollmentAnswer = { reply: welcomeText(enrollment, process.env.INTECA_CAMPUS_BASE_URL || 'https://campus.inteca.com.do'), awaiting: '' };
         }
-        const answer = enrollmentAnswer || (sale && salesReply(sale, signal, userMessage)) || await generateWhatsAppAutoReply(userMessage, conversation, customerName, Boolean(senderPhone), sale);
+        const policyAnswer=campaign&&(calculatedSignal==='payment_pending'||calculatedSignal==='enrollment')&&signal==='interested'
+          ? {reply:'Por el momento no puedo ofrecer un nuevo pago de inscripción para esa convocatoria. Si ya pagaste, puedo darte asistencia con el comprobante.',awaiting:'' as const}:null;
+        const answer = enrollmentAnswer || (sale && salesReply(sale, signal, userMessage)) || policyAnswer || campaignAnswer ||
+          await generateWhatsAppAutoReply(userMessage, conversation, customerName, Boolean(senderPhone), sale,campaign);
+        if(campaign&&!statusOnly&&campaign.id!==(await currentCourseCampaign())?.id)return;
         const reply = answer.reply;
 
         console.log('Sending WhatsApp reply', { recipientKind: recipient.kind });
@@ -1501,6 +1554,7 @@ app.post('/api/advertising/community/video/generate',async(req,res)=>{
   try{
     const jobs=await salesStore.request(`crm_community_jobs?id=eq.${communityJobId}&limit=1`);
     const source=jobs?.[0];
+    if(source&&!allowsCampaignPiece(await currentCourseCampaign(),source.payload))return res.status(409).json({error:'Este guion no pertenece a la promoción vigente.'});
     if(!source||source.state!=='brief'||!source.payload?.script||source.payload.script.actor!=='INTEQUITO'||contentHash(source.payload)!==source.content_hash){
       return res.status(409).json({error:'El guion no está aprobado o ha cambiado. Revisa el calendario.'});
     }
@@ -1592,6 +1646,15 @@ app.post('/api/advertising/community/diagnostics/test', async (_req,res)=>{
   }
 });
 app.get('/api/advertising/community', async (_req,res)=>{try{res.json(await communityManager.snapshot());}catch{res.status(503).json({error:'No se pudo leer la memoria de Lisa en Supabase.'});}});
+app.post('/api/advertising/community/campaign',async(req,res)=>{
+ const body=z.object({requestId:z.string().uuid(),schedule:courseCampaignSchema}).strict().safeParse(req.body);
+ if(!body.success)return res.status(400).json({error:'Elige un curso y revisa las fechas.'});
+ try{
+  const campaign=await courseCampaigns.save(body.data.schedule,'crm',body.data.requestId);
+  void communityManager.tick();
+  res.json({campaign,day:campaignDay()});
+ }catch(error){res.status(409).json({error:campaignError(error)});}
+});
 app.post('/api/advertising/community/settings',async(req,res)=>{const b=z.object({enabled:z.boolean()}).strict().safeParse(req.body);if(!b.success)return res.status(400).json({error:'Revisa la configuración.'});try{await communityManager.setEnabled(b.data.enabled);res.json({success:true});}catch{res.status(503).json({error:'No se pudo guardar la configuración.'});}});
 app.post('/api/advertising/community/run',async(_req,res)=>{void communityManager.tick();res.json({accepted:true,message:'Procesamiento solicitado. Consulta el estado real en el calendario.'});});
 app.post('/api/advertising/community/jobs/:id/retry',async(req,res)=>{if(!z.string().uuid().safeParse(req.params.id).success)return res.status(400).json({error:'Identificador no válido.'});try{await communityManager.retry(String(req.params.id));res.json({success:true});}catch{res.status(409).json({error:'Solo se pueden reintentar piezas bloqueadas, con Lisa habilitada. Los resultados inciertos necesitan conciliación humana.'});}});
@@ -2796,7 +2859,10 @@ app.post('/api/ai/generate-marketing', async (req, res) => {
       businessContext,
       tacticalMode,
     } = parsed.data;
-    const liveCatalog = await whatsAppCatalog.get();
+    const [official,campaign] = await Promise.all([whatsAppCatalog.get(),currentCourseCampaign()]);
+    if(campaign&&(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,courseTitle)))
+      return res.status(409).json({success:false,error:'Genera contenido solo para '+campaign.course_title+' en el periodo de promoción.'});
+    const liveCatalog = official&&campaign?publicCampaignCatalog(official,campaign):official;
     if (!liveCatalog) return res.status(503).json({ success: false, error: AD_ERRORS.AD_CATALOG });
     const courseMatches = findCourses(liveCatalog, courseTitle || '');
     if (courseMatches.length !== 1) return res.status(400).json({ success: false, error: 'Selecciona un curso concreto del catálogo vigente.' });
@@ -3039,6 +3105,9 @@ app.post('/api/ai/generate-creative-brief', async (req, res) => {
       relaunchDate,
       brandInstructions,
     } = parsed.data;
+    const campaign=await currentCourseCampaign();
+    if(campaign&&(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,courseTitle)))
+      return res.status(409).json({success:false,error:'Genera contenido solo para '+campaign.course_title+' en el periodo de promoción.'});
 
     const prompt = `
 Eres un director creativo de performance marketing para ${organizationName || 'INTECA'}.
@@ -3048,8 +3117,8 @@ PIEZA: ${creativeType}
 CURSO / PRODUCTO: ${courseTitle}
 PÚBLICO: ${targetAudience}
 OFERTA AUTORIZADA: ${promotionOffer || 'No especificada'}
-LANZAMIENTO: ${launchDate || 'No especificado'}
-RELANZAMIENTO: ${relaunchDate || 'No especificado'}
+LANZAMIENTO: ${campaign?.classes_start || launchDate || 'No especificado'}
+RELANZAMIENTO: ${campaign?'No programado para esta convocatoria':relaunchDate || 'No especificado'}
 MARCA: ${brandInstructions || 'Usar logo INTECA, tono profesional, claro, educativo y orientado a resultados.'}
 
 ${await buildAgentKnowledgePrompt('briefs creativos, flyers, videos de 30 a 60 segundos, carruseles, reels, shorts y anuncios visuales')}

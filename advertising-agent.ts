@@ -1,3 +1,4 @@
+import {campaignCohortText,campaignIsOpen,sameCampaignCourse,type CourseCampaign} from './course-campaign.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AdvertisingPlans, evaluatePerformance } from './advertising-plans.ts';
@@ -79,6 +80,7 @@ export const AD_ERRORS: Record<string, string> = {
   AD_UNKNOWN: 'Resultado externo incierto. Revisa la plataforma antes de volver a crear o publicar; no se reintentará automáticamente.',
   AD_CATALOG: 'No está disponible el catálogo vigente de Supabase.',
   AD_CHANGED: 'El catálogo cambió. Crea y revisa un nuevo borrador con los datos actuales.',
+  AD_COURSE_CAMPAIGN: 'La campaña activa exige el curso y las fechas de la convocatoria vigente.',
   AD_APPROVAL: 'Requiere revisión del dueño y autorización expresa del descuento si corresponde.',
   AD_STATE: 'La campaña ya cambió de estado. Actualiza la lista.',
   AD_MEDIA: 'Usa un archivo público de Storage del Supabase de INTECA. Instagram requiere una imagen JPEG; YouTube un video MP4 de hasta 20 MB.',
@@ -94,7 +96,7 @@ export class AdvertisingAgent {
   private env: NodeJS.ProcessEnv;
   private fetcher: typeof fetch;
   private running = false;
-  constructor(store: Store, catalog: Pick<CatalogStore, 'get'>, env = process.env, fetcher: typeof fetch = (...args) => fetch(...args)) {
+  constructor(store: Store, catalog: Pick<CatalogStore, 'get'>, env = process.env, fetcher: typeof fetch = (...args) => fetch(...args),private courseCampaign?:()=>Promise<CourseCampaign|null>) {
     this.plans = new AdvertisingPlans(store, catalog);
     this.store = store; this.catalog = catalog; this.env = env; this.fetcher = fetcher;
   }
@@ -255,6 +257,12 @@ export class AdvertisingAgent {
   }
   async create(input: CampaignInput) {
     const payload = campaignSchema.parse(input);
+    const campaign=await this.courseCampaign?.();
+    if(campaign){
+      if(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,payload.courseTitle))throw Error('AD_COURSE_CAMPAIGN');
+      const dates=campaignCohortText(campaign);
+      if(!payload.body.includes(dates))payload.body=dates+'\n\n'+payload.body.slice(0,5000-dates.length-2);
+    }
     const catalog = await this.catalog.get();
     if (!catalog || !catalog.courses.some(c => c.title === payload.courseTitle)) throw new Error('AD_CATALOG');
     if (payload.mediaUrl) this.mediaUrl(payload.mediaUrl);
@@ -289,6 +297,9 @@ export class AdvertisingAgent {
     const catalog = await this.catalog.get();
     if (!catalog) throw new Error('AD_CATALOG');
     if (catalog.hash !== row.catalog_hash) throw new Error('AD_CHANGED');
+    const campaign=await this.courseCampaign?.();
+    if(campaign&&(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,row.payload.courseTitle)||
+      !row.payload.body.includes(campaignCohortText(campaign))))throw Error('AD_COURSE_CAMPAIGN');
   }
   private mediaUrl(value: string) {
     const url = new URL(value); const allowed = new URL(this.env.SUPABASE_URL || 'https://invalid.invalid');
@@ -312,6 +323,7 @@ export class AdvertisingAgent {
     const claimed = await this.store.request(`crm_ad_campaigns?id=eq.${id}&state=eq.approved`, 'PATCH', { state: 'executing', last_error: null });
     if (!claimed.length) throw new Error('AD_STATE');
     try {
+      if(this.courseCampaign)await this.currentCatalog(row);
       const result = await this.publish(row);
       const state = row.payload.channel.endsWith('_ads') ? 'prepared' : row.payload.channel === 'youtube' ? 'uploaded_private' : 'published';
       await this.store.request(`crm_ad_campaigns?id=eq.${id}&state=eq.executing`, 'PATCH', { state, result });

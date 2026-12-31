@@ -1,13 +1,14 @@
 import { subscribeSnapshot, fetchSnapshot } from '../lib/snapshot-subscription';
 import { useCallback, useEffect, useState } from 'react';
 import { LocalVideoPanel } from './LocalVideoPanel';
+import {CourseCampaignControl,type CourseCampaignView} from './CourseCampaignControl';
 import {NativeFlyerPanel} from './NativeFlyerPanel';
 type Job={id:string;channel:string;scheduled_at:string;state:string;payload:{creative?:{angle:string;topic:string;layout:string};title:string;courseTitle:string;kind:string;pillar:string;caption:string;slides:string[];editorialDate?:string;campaignMonth?:string;designSeed?:number;script?:{actor:string;duration:number;format:string;scenes:Array<{from:number;to:number;location:string;action:string;camera:string;dialogue:string;subtitle:string;audio:string}>;requirements:string[];state:string}};media_url:string|null;result:{id?:string;url?:string;containerId?:string;delivery?:string;phase?:string};last_error:string|null};
 type Growth={leaders?:Array<{jobId:string;title:string;format:string;interactions:number;checkedAt:string}>;channel:string;observedPosts:number;views:number|null;likes:number|null;comments:number|null;shares:number|null;followers:number|null;followersChange:number|null;baselineAt:string|null;checkedAt:string|null;websiteVisits:null;recommendation:string};
 type VideoProviderStatus={providers:{heygen:{provider:string;ready:boolean;apiKeyConfigured:boolean;avatarConfigured:boolean;officialImageConfigured:boolean;voiceConfigured:boolean;reason:string|null};runway:{provider:string;referencePresent:boolean;runwayConfigured:boolean;elevenConfigured:boolean;renderReady:boolean;reason:string|null}};renderReady:boolean;automaticSpending:boolean;note:string};
 type VideoGeneration={id:string;job_id:string;provider:'heygen'|'runway';state:string;provider_job_id:string|null;result:Record<string,unknown>;updated_at:string};
 type Diagnostics={storageStatus:string;assets:Record<string,boolean>;channelsConfigured:Record<string,boolean>;reasons:Record<string,string>};
-type Snapshot={featuredCourse:string|null;campaignMonth:string;totalCatalogCourses:number;growth?:Growth[];settings:{enabled:boolean;plan_started_at:string|null;destinations:Record<string,string>};jobs:Job[];historicalJobs?:Job[];schedule?:{mode:string;endsAt:null;horizonDays:number;dailyJobs:number;standardYouTubeVideos:number;avatarYouTubeBriefs:number;avatarAutomaticPublishing:boolean;localTimeZone:string};observations:Array<{job_id:string;checked_at:string;metrics:Record<string,unknown>;recommendation:string}>;capabilities:Record<string,string|boolean>};
+type Snapshot={campaign?:CourseCampaignView|null;campaignCourses?:string[];featuredCourse:string|null;campaignMonth:string;totalCatalogCourses:number;growth?:Growth[];settings:{enabled:boolean;plan_started_at:string|null;destinations:Record<string,string>};jobs:Job[];historicalJobs?:Job[];schedule?:{mode:string;endsAt:null;horizonDays:number;dailyJobs:number;standardYouTubeVideos:number;avatarYouTubeBriefs:number;avatarAutomaticPublishing:boolean;localTimeZone:string};observations:Array<{job_id:string;checked_at:string;metrics:Record<string,unknown>;recommendation:string}>;capabilities:Record<string,string|boolean>};
 const states:Record<string,string>={queued:'Programado',preparing:'Produciendo',executing:'Enviando al proveedor',published:'Publicado',uploaded_private:'Subido; revisar visibilidad',blocked:'Bloqueado',review_required:'Revisar resultado antes de repetir',missed:'Horario omitido',brief:'Guion pendiente de producción'};
 export function CommunityManagerCenter(){
  const [provider,setProvider]=useState<VideoProviderStatus|null>(null);
@@ -67,6 +68,7 @@ export function CommunityManagerCenter(){
  }
  const errorExplanations:Record<string,string>={
    CM_CONNECTION_OR_STORAGE:'Error histórico genérico; antes no se guardaba la fase del fallo.',
+   CM_CAMPAIGN_SUPERSEDED:'Esta pieza quedó fuera de la campaña de curso vigente.',
    CM_SLOT_MISSED:'Hora omitida: no se recupera automáticamente para evitar saturar las redes.',
    CM_CREATIVE_TOO_SIMILAR:'La propuesta repite contenido reciente. Se necesita otro enfoque antes de publicarla.',
    CM_CREATIVE_TOPIC_MISMATCH:'El tema no corresponde al contenido oficial del curso.',
@@ -88,11 +90,12 @@ export function CommunityManagerCenter(){
   <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-white">Lisa Parkerd · Community Manager</h2><p className="text-sm text-slate-300">INTECA · INTEQUITO protagonista · Calendario, guiones y publicación orgánica</p></div><span className="rounded-full bg-slate-800 px-3 py-1 text-sm text-cyan-300">{data?.settings.enabled?'Operación habilitada':'En pausa'}</span></div>
   {error&&<p role="alert" className="text-amber-300">{error}</p>}
   <div className="flex flex-wrap gap-2"><button disabled={busy||!data} onClick={()=>void act('settings',{enabled:!data?.settings.enabled})} className="rounded bg-blue-600 px-3 py-2 text-white">{data?.settings.enabled?'Pausar publicaciones':'Reanudar publicaciones'}</button><button disabled={busy} onClick={()=>void act('run')} className="rounded border border-slate-500 px-3 py-2 text-slate-100">Procesar siguiente publicación</button><button disabled={busy} onClick={()=>void load().catch(e=>setError(e.message))} className="rounded border border-slate-500 px-3 py-2 text-slate-100">Actualizar estado</button></div>
-  <div className="rounded-lg border border-cyan-700 bg-slate-800 p-3">
+  <CourseCampaignControl campaign={data?.campaign||null} courses={data?.campaignCourses||[]} refresh={()=>load()}/>
+  {!data?.campaign&&<div className="rounded-lg border border-cyan-700 bg-slate-800 p-3">
     <p className="font-semibold text-cyan-200">Curso fijo de la mañana · {data?.campaignMonth||'Mes actual'}</p>
     <p className="text-lg font-bold text-white">{data?.featuredCourse||'Consultando catálogo académico de INTECA…'}</p>
     <p className="text-xs text-slate-300">Publicación diaria a las 9:00 a. m. de Autorizaciones Médicas. A las 5:00 p. m., un flyer profesional de otro curso del catálogo, rotando sin repetir el mismo curso dos días seguidos. Todos con precios, temas verificados y WhatsApp.</p>
-  </div>
+  </div>}
   <NativeFlyerPanel/>
   <div className="rounded-lg border border-slate-600 p-3 space-y-2">
     <p className="text-sm text-white font-semibold">Diagnóstico de publicación y almacenamiento</p>
@@ -109,8 +112,8 @@ export function CommunityManagerCenter(){
     <p className="text-xs text-slate-400">Los bloqueos históricos no indican su causa exacta porque el código anterior los agrupaba. La versión corregida registra si falló la cuenta, el renderizado, el almacenamiento o la publicación.</p>
   </div>
   <div className="rounded-lg border border-emerald-700 bg-slate-800 p-4 space-y-2">
-    <p className="text-white font-semibold">Calendario maestro permanente · sin fecha de finalización</p>
-    <p className="text-sm text-slate-300">No caduca en 30 días: el CRM renueva cada día los siguientes {data?.schedule?.horizonDays||30} días por adelantado. Cada jornada: Facebook e Instagram, 2 diseños (09:00 y 17:00) y 8 reels (08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 20:00 y 22:00). YouTube: 1 video normal a las 19:30 y 1 guion para video hablado de INTEQUITO a las 21:00. Zona horaria de República Dominicana.</p>
+    <p className="text-white font-semibold">{data?.campaign?'Calendario de la campaña de curso único':'Calendario maestro permanente'}</p>
+    <p className="text-sm text-slate-300">{data?.campaign?'Solo se programan piezas de este curso dentro de la vigencia.':'El calendario general se renueva diariamente.'} Cada jornada: Facebook e Instagram, 2 diseños (09:00 y 17:00) y 8 reels (08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 20:00 y 22:00). YouTube: 1 video normal a las 19:30 y 1 guion para video hablado de INTEQUITO a las 21:00. Zona horaria de República Dominicana.</p>
     <p className="text-sm text-amber-200">El video hablado de INTEQUITO queda agendado diariamente, pero no se publica automáticamente hasta contar con avatar oficial, voz, motor audiovisual disponible, controles de calidad y autorización del gasto del proveedor. Un guion no cuenta como video publicado.</p>
     <p className="text-xs text-slate-300">Publicación y resultados reales sujetos a conexión de las plataformas, Render y Supabase. Sin descuentos automáticos ni gastos en servicios de video no aprobados.</p>
   </div>

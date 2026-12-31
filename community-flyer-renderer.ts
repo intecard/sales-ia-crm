@@ -87,7 +87,7 @@ export async function renderINTECAFlyer(p:CommunityPayload,assetRoot=process.cwd
  const o=p.flyerOffer;
  if(!o||!isPublishableFlyer(o))throw Error('CM_FLYER_PRICE_OR_CONTENT_MISSING');
  if(o.course!==p.courseTitle||o.benefits.indexOf(o.focus)<0)throw Error('CM_FLYER_CATALOG_MISMATCH');
- if(p.editorialSlot==='morning'&&o.family!=='authorizations')throw Error('CM_FLYER_WRONG_MORNING_COURSE');
+ if(!p.courseCampaign&&p.editorialSlot==='morning'&&o.family!=='authorizations')throw Error('CM_FLYER_WRONG_MORNING_COURSE');
  if(p.creative?.version==='v7'||p.creative?.version==='v8')return renderEditorialImage(p,0,photoOverride);
  const seed=p.designSeed??o.dailyVariant;
  const pal=palettes[((seed%palettes.length)+palettes.length)%palettes.length];

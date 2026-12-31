@@ -9,6 +9,7 @@ import { communityAssetUrl, storeCommunityAsset } from './community-media.ts';
 import { contentHash, makeContent, rdDay, type CommunityPayload } from './community-plan.ts';
 import type { CatalogStore } from './whatsapp-catalog.ts';
 import {archiveStudioCandidates} from './community-cloud-studio.ts';
+import {allowsCampaignPiece,campaignIsOpen,sameCampaignCourse,type CourseCampaign} from './course-campaign.ts';
 
 type Store={request:(route:string,method?:string,body?:unknown)=>Promise<any>};
 type Claim={authorized:boolean;assetKey?:string;payload?:CommunityPayload;lease?:string;attempt?:number;expiresAt?:string;studio?:boolean};
@@ -20,7 +21,7 @@ export function workerCredential(header:string|undefined) {
 }
 
 export class NativeFlyerEngine {
- constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env=process.env,private fetcher=fetch,private useCloudStudio=false){}
+ constructor(private store:Store,private catalog:Pick<CatalogStore,'get'>,private env=process.env,private fetcher=fetch,private useCloudStudio=false,private campaign?:()=>Promise<CourseCampaign|null>){}
  async status(){
   const current=encodeURIComponent(new Date().toISOString());
   const [settings,recent]=await Promise.all([
@@ -81,6 +82,7 @@ export class NativeFlyerEngine {
  }
  private async currentCatalog(p:CommunityPayload,studio=false){
   const catalog=await this.catalog.get();
+  if(this.campaign&&!allowsCampaignPiece(await this.campaign(),p))return false;
   return (p.kind==='flyer'||publicationVideo(p)||(studio&&p.kind==='story'))&&p.creative?.version==='v8'&&!!catalog&&catalog.hash===p.catalogHash
     &&catalog.courses.some(c=>c.title===p.courseTitle);
  }
@@ -128,10 +130,12 @@ export class NativeFlyerEngine {
   const catalog=await this.catalog.get();
   const course=catalog?.courses.find(c=>c.title===courseTitle);
   if(!catalog||!course)throw Error('NATIVE_FLYER_COURSE');
+  const campaign=await this.campaign?.();
+  if(campaign&&(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,course.title)))throw Error('NATIVE_FLYER_CAMPAIGN');
   const date=rdDay(new Date());
   const offer=flyerOffer(course,date,0);
   if(!isPublishableFlyer(offer))throw Error('NATIVE_FLYER_COURSE');
-  const p=makeContent(course,catalog,date,'flyer',0,randomInt(1,100_000));
+  const p=makeContent(course,catalog,date,'flyer',0,randomInt(1,100_000),campaign||undefined);
   p.assetKey=randomBytes(16).toString('hex');
   p.kind=kind;
   let photo=bytes?await normalizePhoto(bytes):null;

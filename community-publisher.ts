@@ -1,3 +1,4 @@
+import {campaignCohortText} from './course-campaign.ts';
 import { openingReelText } from './community-publication-art.ts';
 import {brandedMediaMatches} from './community-publication-assets.ts';
 import {isPublishableFlyer} from './community-flyer-offer.ts';
@@ -129,7 +130,8 @@ export class CommunityPublisher {
     if(media.origin!==new URL(this.env.SUPABASE_URL||'').origin||!brandedMediaMatches(p,url))throw Error('CM_UNBRANDED_MEDIA');
     const summary=[p.courseTitle,`Inscripción: ${offer.registration} · Mensualidad: ${offer.monthly}`,
       `Duración: ${offer.duration}${offer.modality?' · Modalidad: '+offer.modality:''}`].join('\n');
-    const responseText = encodeURIComponent('Hola, quiero conocer las fechas y los pasos de inscripción para ' + p.courseTitle + '.');
+    const cohort=p.courseCampaign?campaignCohortText(p.courseCampaign):'';
+    const responseText = encodeURIComponent('Hola, quiero conocer los turnos y los pasos de inscripción para ' + p.courseTitle + (cohort?' · '+cohort:'.'));
     const contact = channel==='instagram'?'Escríbenos por WhatsApp: 809-643-5502.'
       :'Consulta fechas y pasos de inscripción en WhatsApp: https://wa.me/18096435502?text='+responseText;
     const opening = p.kind === 'short' || p.kind === 'promo_video';
@@ -137,7 +139,7 @@ export class CommunityPublisher {
     const hook = opening&&p.creative ? openingReelText(p.creative) : headline;
     const detail = opening && p.creative?.points[0] ? p.creative.points[0] : '';
     const editorialCopy = p.caption.startsWith(headline) ? p.caption.slice(headline.length).trimStart() : p.caption;
-    const caption = (opening ? [hook, detail, summary, contact, editorialCopy] : [summary, hook, contact, editorialCopy])
+    const caption = (opening ? [hook, detail, summary, cohort, contact, editorialCopy] : [summary, cohort, hook, contact, editorialCopy])
       .filter(Boolean).join('\n\n');
     if(channel==='facebook') {
       if(p.kind==='short')return this.facebookReel(url,p.courseTitle.slice(0,100),caption,saveContainer);
