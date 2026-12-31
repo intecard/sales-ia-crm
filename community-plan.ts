@@ -8,6 +8,9 @@ import {campaignCohortText,campaignIsOpen,type CourseCampaign} from './course-ca
 export const SOCIAL_CHANNELS = ['facebook','instagram','youtube'] as const;
 /** Bounded rolling preview, replenished every Dominican calendar day without an end date. */
 export const COMMUNITY_ROLLING_HORIZON_DAYS = 30;
+// A course switch rewrites the whole forecast. Keep that transaction and its
+// creative comparisons short on the production web service, then roll daily.
+export const COURSE_CAMPAIGN_HORIZON_DAYS = 3;
 export const COMMUNITY_SCHEDULE_MODE = 'rolling_perpetual' as const;
 export type SocialChannel = typeof SOCIAL_CHANNELS[number];
 export type CommunityPayload = { creative?:EditorialCreative; title: string; caption: string; courseTitle: string; kind: 'flyer'|'short'|'story'|'long_brief'|'promo_video'|'avatar_video'; pillar: string; slides: string[]; assetKey: string; catalogHash: string; editorialDate?:string;campaignMonth?:string;designSeed?:number; editorialSlot?:'morning'|'afternoon'; flyerOffer?:FlyerOffer; script?: Script; courseCampaign?:CourseCampaign };
@@ -123,7 +126,7 @@ export function makeContent(course: CatalogCourse, catalog: Catalog, date: strin
 export function planMonth(catalog:Catalog,start:string,campaign?:CourseCampaign|null){
  const result:Array<{slot:string;channel:SocialChannel;scheduled_at:string;payload:CommunityPayload}>=[];
  if(!catalog.courses.length)return result;
- for(let day=0;day<COMMUNITY_ROLLING_HORIZON_DAYS;day++){
+ for(let day=0;day<(campaign?COURSE_CAMPAIGN_HORIZON_DAYS:COMMUNITY_ROLLING_HORIZON_DAYS);day++){
    const date=new Date(start+'T12:00:00-04:00');
    date.setUTCDate(date.getUTCDate()+day);
    const d=rdDay(date);
