@@ -11,6 +11,26 @@ import {parseCatalog} from './whatsapp-catalog.ts';
 import {CommunityPublisher,targetsNonFollowersFirst} from './community-publisher.ts';
 import {brandedMediaKey,brandedMediaMatches} from './community-publication-assets.ts';
 
+test('Facebook does not finish publishing a reel when the campaign changes during upload',async()=>{
+ const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
+ const course=catalog.courses[0],date='2026-12-31';
+ const p={...makeContent(course,catalog,date,'short',0),flyerOffer:flyerOffer(course,date)};
+ const env={SUPABASE_URL:'https://test.supabase.co',META_PAGE_ID:'101'};
+ let live=true;
+ const calls:string[]=[];
+ const pub=new CommunityPublisher({} as never,env,async input=>{
+  const url=String(input);calls.push(url);
+  if(url.includes('rupload.facebook.com')){live=false;return Response.json({success:true});}
+  return Response.json({video_id:'123'});
+ });
+ const media=env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(p)+'.mp4';
+ await assert.rejects(pub.publish('facebook',p,media,async()=>{},async()=>{
+  if(!live)throw Error('CM_CAMPAIGN_SUPERSEDED');
+ }),/CM_CAMPAIGN_SUPERSEDED/);
+ assert.equal(calls.length,2);
+ assert.ok(calls.every(url=>!url.includes('upload_phase=finish')));
+});
+
 test('publisher rejects pre-update assets, and metadata starts with the exact course and both prices',async()=>{
  const catalog=parseCatalog(readFileSync('test-fixtures/whatsapp-catalog.txt','utf8'));
  const course=catalog.courses.find(c=>c.title.endsWith('Autorizaciones Médicas'))!;

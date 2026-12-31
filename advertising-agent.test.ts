@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { AdvertisingAgent, hasDiscount, hasUnlistedPrice, campaignSchema } from './advertising-agent.ts';
 import type { Catalog } from './whatsapp-catalog.ts';
+import { campaignDay, type CourseCampaign } from './course-campaign.ts';
+import { contentHash, makeContent } from './community-plan.ts';
+import { brandedMediaKey } from './community-publication-assets.ts';
 
 function fixture() {
   const rows: any[] = []; const calls: { url: string; init?: RequestInit }[] = [];
@@ -85,6 +88,41 @@ test('sin conexión no se aprueba y los secretos nunca aparecen en configuració
 test('rechaza URLs de medios arbitrarias o internas', async () => {
   const f = fixture(); for (const mediaUrl of ['https://127.0.0.1/a', 'https://evil.test/a.mp4', 'https://project.supabase.co/rest/v1/secrets']) await assert.rejects(f.agent.create({ ...f.input, mediaUrl }), /AD_MEDIA/);
   assert.equal(f.rows.length, 0);
+});
+
+test('la pauta manual solo acepta texto, fechas y medios de la revisión vigente', async () => {
+  const f=fixture(), today=campaignDay(), course=f.catalog.courses[0];
+  f.catalog.courses.push({...course,title:'Auxiliar de Enfermería'});
+  let focus:CourseCampaign={id:'a'.repeat(32),course_title:course.title,promote_from:today,promote_until:today,
+    enroll_from:today,enroll_until:today,classes_start:today};
+  const piece=makeContent(course,f.catalog,today,'flyer',0,0,focus);
+  const mediaUrl=f.env.SUPABASE_URL+'/storage/v1/object/public/crm-community/'+brandedMediaKey(piece)+'.jpg';
+  const store={request:async (resource:string, method?:string, body?:unknown) => resource.startsWith('crm_community_jobs?')
+    ? [{media_url:mediaUrl,payload:piece,content_hash:contentHash(piece)}] : f.store.request(resource,method,body)};
+  const posts:string[]=[];
+  const agent=new AdvertisingAgent(store,{get:async()=>f.catalog},f.env,async(input,options)=>{
+    if(options?.method==='POST')posts.push(String(input));
+    return Response.json({id:'123'});
+  },async()=>focus);
+  const snapshot=await agent.snapshot();
+  assert.deepEqual(snapshot.courses.map(c=>c.title),[course.title]);
+  assert.equal(snapshot.publicationScope?.media[0].url,mediaUrl);
+  await assert.rejects(agent.create({...f.input,courseTitle:'Auxiliar de Enfermería'}),/AD_COURSE_CAMPAIGN/);
+  await assert.rejects(agent.create({...f.input,scheduledAt:'2099-01-01T15:00:00Z'}),/AD_COURSE_CAMPAIGN/);
+  await assert.rejects(agent.create({...f.input,body:'Inscríbete en Auxiliar de Enfermería este mes.'}),/AD_COURSE_COPY/);
+  await assert.rejects(agent.create({...f.input,body:'Inscríbete en Enfermería este mes.'}),/AD_COURSE_COPY/);
+  await assert.rejects(agent.create({...f.input,mediaUrl:f.env.SUPABASE_URL+'/storage/v1/object/public/crm-community/other.jpg'}),/AD_COURSE_MEDIA/);
+  const row=await agent.create({...f.input,mediaUrl});
+  // Match the ordering changes made by Postgres JSONB before reading the approved row.
+  f.rows[0].payload=Object.fromEntries(Object.entries(f.rows[0].payload).sort(([a],[b])=>a.localeCompare(b)));
+  await agent.approve(row.id,row.content_hash,true,'owner','123');
+  const original=focus;
+  focus={...focus,id:'b'.repeat(32)};
+  await assert.rejects(agent.execute(row.id),/AD_COURSE_CAMPAIGN/);
+  assert.equal(posts.length,0);
+  focus=original;
+  assert.equal((await agent.execute(row.id)).state,'published');
+  assert.equal(posts.length,1);
 });
 
 test('Google Ads finds a valid manager context without changing the configured campaign destination', async () => {

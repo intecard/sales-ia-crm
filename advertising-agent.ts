@@ -1,8 +1,10 @@
-import {campaignCohortText,campaignIsOpen,sameCampaignCourse,type CourseCampaign} from './course-campaign.ts';
+import {allowsCampaignPiece,campaignCohortText,campaignDay,campaignIsOpen,sameCampaignCourse,type CourseCampaign} from './course-campaign.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AdvertisingPlans, evaluatePerformance } from './advertising-plans.ts';
-import type { CatalogStore } from './whatsapp-catalog.ts';
+import { brandedMediaMatches } from './community-publication-assets.ts';
+import { contentHash, type CommunityPayload } from './community-plan.ts';
+import type { Catalog, CatalogStore } from './whatsapp-catalog.ts';
 
 export const CHANNELS = ['facebook', 'instagram', 'meta_ads', 'google_ads', 'youtube'] as const;
 export type AdChannel = (typeof CHANNELS)[number];
@@ -54,8 +56,9 @@ export const campaignSchema = z.object({
   planId: z.string().uuid().nullable().default(null),
 }).strict();
 export type CampaignInput = z.infer<typeof campaignSchema>;
+type CampaignPayload = CampaignInput & { courseCampaignId?: string };
 export interface AdCampaign {
-  id: string; plan_id?: string | null; payload: CampaignInput; catalog_hash: string; content_hash: string;
+  id: string; plan_id?: string | null; payload: CampaignPayload; catalog_hash: string; content_hash: string;
   discount_required: boolean; discount_approved: boolean; approved_hash: string | null;
   approved_by: string | null; state: string; scheduled_at: string | null;
   approved_destination?: string | null;
@@ -63,6 +66,24 @@ export interface AdCampaign {
 }
 type Store = { request(resource: string, method?: string, body?: unknown): Promise<any> };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const adHash = (payload: CampaignPayload, catalogHash: string) =>
+  hash({ payload: Object.fromEntries(Object.entries(payload).sort(([a], [b]) => a.localeCompare(b, 'en'))), catalogHash });
+const hashMatches = (row: AdCampaign) => row.content_hash === adHash(row.payload, row.catalog_hash) ||
+  (!row.payload.courseCampaignId && row.content_hash === hash({ payload: campaignSchema.parse(row.payload), catalogHash: row.catalog_hash }));
+const words = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const mentionsAnotherCourse = (payload: CampaignInput, catalog: Catalog, campaign: CourseCampaign) => {
+  const copy = ' '+words([payload.title,payload.body,payload.discountDetails].join(' '))+' ';
+  const active = ' '+words(campaign.course_title)+' ';
+  return catalog.courses.some(course => {
+    const name = ' '+words(course.title)+' ';
+    if(sameCampaignCourse(campaign,course.title))return false;
+    if(!active.includes(name)&&copy.includes(name))return true;
+    const alias=name.trim().replace(/^(?:tecnico|master|auxiliar) (?:en |de )?(?:oficial de )?/,'');
+    return alias!==name.trim()&&alias.length>=5&&!active.includes(' '+alias+' ')&&
+      (words(payload.title)===alias||['curso de','programa de','inscribete en','matriculate en','inscripciones para']
+        .some(phrase=>copy.includes(' '+phrase+' '+alias+' ')));
+  });
+};
 const required: Record<AdChannel, string[]> = {
   facebook: ['META_PAGE_ID', 'META_PAGE_ACCESS_TOKEN'],
   instagram: ['INSTAGRAM_BUSINESS_ACCOUNT_ID', 'META_PAGE_ACCESS_TOKEN'],
@@ -81,6 +102,8 @@ export const AD_ERRORS: Record<string, string> = {
   AD_CATALOG: 'No está disponible el catálogo vigente de Supabase.',
   AD_CHANGED: 'El catálogo cambió. Crea y revisa un nuevo borrador con los datos actuales.',
   AD_COURSE_CAMPAIGN: 'La campaña activa exige el curso y las fechas de la convocatoria vigente.',
+  AD_COURSE_COPY: 'El texto menciona otro curso del catálogo. Promociona únicamente el curso de la campaña vigente.',
+  AD_COURSE_MEDIA: 'Usa una imagen o video preparado por el calendario de la campaña vigente. Un archivo de otra convocatoria no se puede publicar.',
   AD_APPROVAL: 'Requiere revisión del dueño y autorización expresa del descuento si corresponde.',
   AD_STATE: 'La campaña ya cambió de estado. Actualiza la lista.',
   AD_MEDIA: 'Usa un archivo público de Storage del Supabase de INTECA. Instagram requiere una imagen JPEG; YouTube un video MP4 de hasta 20 MB.',
@@ -224,9 +247,14 @@ export class AdvertisingAgent {
     return { channel, id: channelData.id, name: channelData.snippet?.title, readVerified: true, writeVerified: false };
   }
   async snapshot() {
-    const campaigns = await this.store.request('crm_ad_campaigns?order=created_at.desc&limit=100');
-    const catalog = await this.catalog.get();
-    return { campaigns, plans: await this.plans.list(), connections: this.configuration(), courses: catalog?.courses.map(c => ({ title: c.title, investment: c.investment })) || [],
+    const [campaigns,catalog,plans,scope] = await Promise.all([
+      this.store.request('crm_ad_campaigns?order=created_at.desc&limit=100'),
+      this.catalog.get(),this.plans.list(),this.courseCampaign?.()||null,
+    ]);
+    const courses=catalog?.courses.filter(c=>!scope||sameCampaignCourse(scope,c.title)).map(c=>({title:c.title,investment:c.investment}))||[];
+    const media=scope&&catalog&&campaignIsOpen(scope)?await this.campaignMedia(scope,catalog):[];
+    return { campaigns, plans, connections: this.configuration(), courses,
+      publicationScope:scope?{id:scope.id,courseTitle:scope.course_title,open:campaignIsOpen(scope),media}:null,
       policy: { maxAutonomousDiscountPercent: 0, requiresOwnerApproval: true, paidCampaignsPaused: true, scheduleIntervalSeconds: 60 } };
   }
   async metrics(channel: AdChannel) {
@@ -256,24 +284,28 @@ export class AdvertisingAgent {
     return { checkedAt: new Date().toISOString(), observations, automaticSpendingEnabled: false, attributionVerified: false };
   }
   async create(input: CampaignInput) {
-    const payload = campaignSchema.parse(input);
+    const payload:CampaignPayload = campaignSchema.parse(input);
     const campaign=await this.courseCampaign?.();
-    if(campaign){
-      if(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,payload.courseTitle))throw Error('AD_COURSE_CAMPAIGN');
-      const dates=campaignCohortText(campaign);
-      if(!payload.body.includes(dates))payload.body=dates+'\n\n'+payload.body.slice(0,5000-dates.length-2);
-    }
     const catalog = await this.catalog.get();
     if (!catalog || !catalog.courses.some(c => c.title === payload.courseTitle)) throw new Error('AD_CATALOG');
+    if(campaign){
+      payload.courseCampaignId=campaign.id;
+      await this.checkCourseScope(payload,catalog,campaign);
+      const dates=campaignCohortText(campaign);
+      if(!payload.body.includes(dates)){
+        const header=campaign.course_title+'\n'+dates;
+        payload.body=header+'\n\n'+payload.body.slice(0,5000-header.length-2);
+      }
+    }
     if (payload.mediaUrl) this.mediaUrl(payload.mediaUrl);
     if (payload.channel.endsWith('_ads')) await this.plans.validateCampaign(payload.planId, payload.courseTitle, payload.channel, payload.totalBudgetDop, payload.dailyBudget);
-    const content_hash = hash({ payload, catalogHash: catalog.hash });
+    const content_hash = adHash(payload,catalog.hash);
     return (await this.store.request('crm_ad_campaigns', 'POST', { payload, plan_id: payload.planId, content_hash, catalog_hash: catalog.hash,
       discount_required: !!payload.discountDetails || !!payload.mediaUrl || hasDiscount([payload.title, payload.body]) || hasUnlistedPrice(`${payload.title}\n${payload.body}`, catalog.courses.find(c => c.title === payload.courseTitle)!.investment), scheduled_at: payload.scheduledAt }))[0];
   }
   async approve(id: string, expectedHash: string, discounts: boolean, actor: string, expectedDestination: string) {
     const row = await this.get(id);
-    if (row.state !== 'draft' || expectedHash !== row.content_hash) throw new Error('AD_STATE');
+    if (row.state !== 'draft' || expectedHash !== row.content_hash || !hashMatches(row)) throw new Error('AD_STATE');
     if (!actor || (row.discount_required && !discounts)) throw new Error('AD_APPROVAL');
     await this.currentCatalog(row);
     if (row.payload.channel.endsWith('_ads')) await this.plans.validateCampaign(row.plan_id, row.payload.courseTitle, row.payload.channel, row.payload.totalBudgetDop, row.payload.dailyBudget);
@@ -298,8 +330,31 @@ export class AdvertisingAgent {
     if (!catalog) throw new Error('AD_CATALOG');
     if (catalog.hash !== row.catalog_hash) throw new Error('AD_CHANGED');
     const campaign=await this.courseCampaign?.();
-    if(campaign&&(!campaignIsOpen(campaign)||!sameCampaignCourse(campaign,row.payload.courseTitle)||
-      !row.payload.body.includes(campaignCohortText(campaign))))throw Error('AD_COURSE_CAMPAIGN');
+    if(campaign){
+      if(!row.payload.body.includes(campaignCohortText(campaign)))throw Error('AD_COURSE_CAMPAIGN');
+      await this.checkCourseScope(row.payload,catalog,campaign);
+    }else if(row.payload.courseCampaignId)throw Error('AD_COURSE_CAMPAIGN');
+  }
+  private async checkCourseScope(payload:CampaignPayload,catalog:Catalog,campaign:CourseCampaign){
+    if(!campaignIsOpen(campaign)||payload.courseCampaignId!==campaign.id||!sameCampaignCourse(campaign,payload.courseTitle)||
+       (payload.scheduledAt&&!campaignIsOpen(campaign,campaignDay(new Date(payload.scheduledAt)))))
+      throw Error('AD_COURSE_CAMPAIGN');
+    if(mentionsAnotherCourse(payload,catalog,campaign))throw Error('AD_COURSE_COPY');
+    if(payload.mediaUrl&&!(await this.campaignMedia(campaign,catalog,payload.mediaUrl)).length)
+      throw Error('AD_COURSE_MEDIA');
+  }
+  private async campaignMedia(campaign:CourseCampaign,catalog:Catalog,only?:string){
+    const resource='crm_community_jobs?organization_id=eq.org_inteca_main&payload->courseCampaign->>id=eq.'+campaign.id+
+      '&select=media_url,payload,content_hash&media_url='+(only?'eq.'+encodeURIComponent(this.mediaUrl(only)):'not.is.null')+
+      '&order=scheduled_at.desc&limit='+(only?8:50);
+    const rows:Array<{media_url:string;payload:CommunityPayload;content_hash:string}>=await this.store.request(resource);
+    const options=new Map<string,{url:string;title:string;kind:string}>();
+    for(const row of rows){
+      if((only&&row.media_url!==only)||!brandedMediaMatches(row.payload,row.media_url)||
+        row.payload.catalogHash!==catalog.hash||!allowsCampaignPiece(campaign,row.payload)||contentHash(row.payload)!==row.content_hash)continue;
+      options.set(this.mediaUrl(row.media_url),{url:row.media_url,title:row.payload.title,kind:row.payload.kind});
+    }
+    return [...options.values()];
   }
   private mediaUrl(value: string) {
     const url = new URL(value); const allowed = new URL(this.env.SUPABASE_URL || 'https://invalid.invalid');
@@ -309,7 +364,7 @@ export class AdvertisingAgent {
   async execute(id: string) {
     const row = await this.get(id);
     if (row.state !== 'approved' || row.approved_hash !== row.content_hash || !row.approved_by ||
-      row.content_hash !== hash({ payload: row.payload, catalogHash: row.catalog_hash }) ||
+      !hashMatches(row) ||
       ((row.discount_required || hasDiscount([row.payload.title, row.payload.body, row.payload.discountDetails])) && !row.discount_approved)) throw new Error('AD_APPROVAL');
     await this.currentCatalog(row);
     if (row.payload.channel.endsWith('_ads')) await this.plans.validateCampaign(row.plan_id, row.payload.courseTitle, row.payload.channel, row.payload.totalBudgetDop, row.payload.dailyBudget);
@@ -348,6 +403,7 @@ export class AdvertisingAgent {
       const account = this.id('INSTAGRAM_BUSINESS_ACCOUNT_ID');
       const container = await this.graph(`${account}/media`, this.env.META_PAGE_ACCESS_TOKEN!, { image_url: this.mediaUrl(p.mediaUrl), caption: `${p.title}\n\n${p.body}` });
       if (!container.id) throw new Error('AD_UNKNOWN');
+      if(this.courseCampaign)await this.currentCatalog(row);
       const result = await this.graph(`${account}/media_publish`, this.env.META_PAGE_ACCESS_TOKEN!, { creation_id: container.id });
       if (!result.id) throw new Error('AD_UNKNOWN');
       return { id: result.id };
@@ -378,6 +434,7 @@ export class AdvertisingAgent {
     const token = await this.googleToken('YOUTUBE'); const boundary = `crm_${row.id}`;
     const metadata = { snippet: { title: p.title, description: p.body, categoryId: '27' }, status: { privacyStatus: 'private' } };
     const body = Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: video/mp4\r\n\r\n`), ...chunks, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    if(this.courseCampaign)await this.currentCatalog(row);
     const result = await this.json('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status&notifySubscribers=false', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` }, body });
     if (!result.id) throw new Error('AD_UNKNOWN');
     return { id: result.id, privacyStatus: 'private', nextStep: 'Revisar procesamiento y visibilidad en YouTube Studio.' };
