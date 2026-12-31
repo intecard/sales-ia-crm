@@ -190,6 +190,7 @@ export class CommunityManager {
             `crm_community_jobs?id=eq.${row.id}&${pending}&result->>containerId=eq.${containerId}`,'PATCH',
             {result:{containerId,phase:'instagram_publishing',trial:row.result?.trial===true,...(row.result?.trialRejected?{trialRejected:row.result.trialRejected}:{})},updated_at:new Date().toISOString()});
           claimed=locked.length===1;
+          if(claimed)await this.checkCampaign(row);
           return claimed;
         });
         if(done?.state==='published'&&claimed)
@@ -342,7 +343,7 @@ export class CommunityManager {
           external=true;
           const result=await this.publisher.publish(row.channel,publication,mediaUrl!,async (id,flags)=>{
             await this.update(row.id,{result:{containerId:id,...(row.channel==='instagram'?{phase:'instagram_processing',trial:flags?.trial===true,...(flags?.trialRejected?{trialRejected:flags.trialRejected}:{})}:{})},last_error:null});
-          });
+          },()=>this.checkCampaign(row));
           if(result.state!=='processing')await this.update(row.id,{state:result.state,result,last_error:null});
         }catch(e){
           const raw=e instanceof Error?e.message:'';

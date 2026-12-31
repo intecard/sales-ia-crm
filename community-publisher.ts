@@ -79,7 +79,7 @@ export class CommunityPublisher {
   private graph(resource:string,body?:unknown){
     return this.json(`https://graph.facebook.com/${this.graphVersion}/${resource}`,{headers:{Authorization:`Bearer ${this.env.META_PAGE_ACCESS_TOKEN||''}`,'Content-Type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
   }
-  private async facebookReel(url:string,title:string,description:string,saveContainer:SaveContainer):Promise<PublicationResult>{
+  private async facebookReel(url:string,title:string,description:string,saveContainer:SaveContainer,beforePublish:()=>Promise<void>):Promise<PublicationResult>{
     const reelPath = this.destination('facebook') + '/video_reels';
     const created = await this.graph(reelPath, {upload_phase:'start'});
     const id = String(created.video_id||'');
@@ -92,6 +92,7 @@ export class CommunityPublisher {
     });
     if(stored.success!==true)throw Error('CM_FACEBOOK_REEL_UPLOAD');
     const finishParams = new URLSearchParams({upload_phase:'finish',video_id:id,video_state:'PUBLISHED',title,description});
+    await beforePublish();
     const accepted = await this.graph(reelPath+'?'+finishParams.toString(), {});
     if(accepted.success!==true)throw Error('CM_FACEBOOK_REEL_FINISH');
     // A successful finish accepts the Reel for encoding; it is not proof of publication.
@@ -123,7 +124,7 @@ export class CommunityPublisher {
     const link=await this.graph(`${result.id}?fields=permalink`).catch(()=>({}));
     return {id:String(result.id),url:typeof link.permalink==='string'?link.permalink:null,state:'published'};
   }
-  async publish(channel:SocialChannel,p:CommunityPayload,url:string,saveContainer:SaveContainer):Promise<PublicationResult>{
+  async publish(channel:SocialChannel,p:CommunityPayload,url:string,saveContainer:SaveContainer,beforePublish:()=>Promise<void>=async()=>{}):Promise<PublicationResult>{
     const offer=p.flyerOffer;
     if(!offer||offer.course!==p.courseTitle||!isPublishableFlyer(offer))throw Error('CM_PUBLICATION_PRICE_MISSING');
     const media=new URL(url);
@@ -142,7 +143,7 @@ export class CommunityPublisher {
     const caption = (opening ? [hook, detail, summary, cohort, contact, editorialCopy] : [summary, cohort, hook, contact, editorialCopy])
       .filter(Boolean).join('\n\n');
     if(channel==='facebook') {
-      if(p.kind==='short')return this.facebookReel(url,p.courseTitle.slice(0,100),caption,saveContainer);
+      if(p.kind==='short')return this.facebookReel(url,p.courseTitle.slice(0,100),caption,saveContainer,beforePublish);
       const result=await this.graph(`${this.destination(channel)}/photos`,{url,caption,published:true});
       const id=String(result.post_id||result.id||'');if(!/^\d+(?:_\d+)?$/.test(id))throw Error('CM_EXTERNAL_UNKNOWN');
       const link=await this.graph(`${id}?fields=permalink_url`).catch(()=>({}));
@@ -181,6 +182,7 @@ export class CommunityPublisher {
     while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>20*1024*1024){await reader.cancel();throw Error('CM_MEDIA');}chunks.push(value);}
     const boundary='crm_lisa_video';const metadata={snippet:{title:p.courseTitle.slice(0,100),description:caption,categoryId:'27'},status:{privacyStatus:'public',selfDeclaredMadeForKids:false}};
     const body=Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: video/mp4\r\n\r\n`),...chunks,Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    await beforePublish();
     const result=await this.json('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status&notifySubscribers=false',{method:'POST',headers:{Authorization:`Bearer ${t.access_token}`,'Content-Type':`multipart/related; boundary=${boundary}`},body});
     if(!result.id)throw Error('CM_EXTERNAL_UNKNOWN');
     return {id:String(result.id),state:result.status?.privacyStatus==='public'?'published':'uploaded_private',url:null};
